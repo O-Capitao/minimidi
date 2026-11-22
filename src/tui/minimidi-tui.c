@@ -26,11 +26,11 @@ static const char *ALL_NOTES[] = {
 };
 
 static const char *MINIMIDI_LOGO[] = {
-    "#   #    #    #   #    #    #   #    #    ####     #  ",
-    "## ##         ##  #         ## ##         #   #       ",
-    "# # #    #    # # #    #    # # #    #    #   #    #  ",
-    "#   #    #    #  ##    #    #   #    #    #   #    #  ",
-    "#   #    #    #   #    #    #   #    #    ####     #  "
+    "#   ##.  ##.  #   ##.  ##.  #   ##.  ##.  #####.   ##.",
+    "## ###.  ##.  ##  ##.  ##.  ## ###.  ##.  #   ##.  ##.",
+    "# # ##.  ##.  #.# ##.  ##.  # # ##.  ##.  #   ##.  ##.",
+    "#   ##.  ##.  #. ###.  ##.  #   ##.  ##.  #   ##.  ##.",
+    "#   ##.  ##.  #.  ##.  ##.  #   ##.  ##.  #####.   ##."
 };
 
 enum {
@@ -391,11 +391,16 @@ static void handle_input(MM_TUI *tui)
             if (tui->ticks_per_col <= UINT32_MAX / 2) tui->ticks_per_col *= 2;
             update_sizes(tui);
             break;
+        
+        // 
+        
         case 't': case 'T':
             tui->modal_shown = !tui->modal_shown;
             if (tui->modal_panel) {
-                if (tui->modal_shown) show_panel(tui->modal_panel);
-                else hide_panel(tui->modal_panel);
+                if (tui->modal_shown)
+                    show_panel(tui->modal_panel);
+                else
+                    hide_panel(tui->modal_panel);
             }
             break;
         case 'm': case 'M':

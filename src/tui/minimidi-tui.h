@@ -23,23 +23,28 @@ typedef struct MM_TUI {
     MM_Project *project;
     MM_Ring_Buffer *cmd_queue;
     MM_AudioEngine *audio_engine;
+
     WINDOW *grid_derwin; /* alias for the focused pane's window */
     MM_TUI_TrackPane panes[MM_MAX_TRACKS];
+
     size_t n_panes;
     size_t focused_pane;
     WINDOW *playback_derwin;
     WINDOW *modal_win;
     PANEL *modal_panel;
+
     size_t selected_track_index;
     uint64_t logical_start_tick;
     uint64_t logical_width_ticks;
     unsigned int ticks_per_col;
     unsigned int beats_in_bar;
     unsigned int fps;
+
     int logical_start_note;
     int visible_notes;
     int rows;
     int cols;
+
     bool is_running;
     bool is_playing;
     bool modal_shown;
@@ -47,6 +52,7 @@ typedef struct MM_TUI {
     bool bpm_focused;
     bool bpm_editing;
     bool start_screen;
+
     unsigned int splash_frame;
     char bpm_input[5];
     size_t bpm_input_length;
