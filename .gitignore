@@ -60,3 +60,5 @@ MYNOTEZ.md
 /minimidi.log
 /tests/test_refactor
 /tests/test_suite
+
+*.idx

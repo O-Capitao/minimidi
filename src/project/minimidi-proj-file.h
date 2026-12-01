@@ -5,7 +5,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define MM_MAX_TRACKS 4
+
 
 typedef enum {
     MM_WAVE_SQUARE = 0,

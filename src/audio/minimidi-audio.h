@@ -4,6 +4,7 @@
 #include "project/minimidi-proj.h"
 #include "common/minimidi-rb.h"
 #include "common/minimidi-transport.h"
+#include "common/globals.h"
 
 #include <portaudio.h>
 #include <stdatomic.h>
@@ -38,21 +39,27 @@ typedef struct MM_AudioEngine {
     MM_AudioTrack *tracks_arr;
     MM_Ring_Buffer *cmd_queue;
     PaStream *pa_st;
+
     bool pa_initialized;
     bool playing;
     bool finished;
+    
     uint64_t total_samples;
     uint64_t sequence_samples;
     uint64_t sequence_length_samples;
     size_t active_sequence_index;
+    
     unsigned int active_sequence_play;
     _Atomic(double) posted_audio_time;
     _Atomic(double) posted_output_peak;
     _Atomic(unsigned int) tempo;
+    
     unsigned int rendered_tempo;
     _Atomic(size_t) posted_sequence_index;
     _Atomic(uint64_t) posted_sequence_tick;
+    _Atomic(int) posted_active_notes[MM_MAX_TRACKS];
     _Atomic(bool) posted_playing;
+
 } MM_AudioEngine;
 
 int MM_AudioEngine_init(MM_AudioEngine *engine, MM_Project *project,

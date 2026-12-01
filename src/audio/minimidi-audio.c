@@ -1,8 +1,11 @@
 #include "audio/minimidi-audio.h"
 
+#include "common/globals.h"
 #include "common/minimidi-log.h"
 
 #include <math.h>
+#include <stdatomic.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -43,13 +46,14 @@ static void synth_note_off(MM_Synth *synth, uint8_t note)
 {
     if (synth->note_on && synth->active_note == note) synth->note_on = false;
 }
-
 static double synth_sample(MM_Synth *synth)
 {
     double sample;
     double frequency;
     if (!synth->note_on) return 0.0;
+
     frequency = 440.0 * pow(2.0, ((int)synth->active_note - 69) / 12.0);
+    
     if (synth->wavetable) {
         double position = synth->phase * MM_WAVETABLE_SIZE;
         size_t index = (size_t)position;
@@ -71,6 +75,7 @@ static double synth_sample(MM_Synth *synth)
             sample = 0.0;
             break;
     }
+    
     synth->phase += frequency / synth->sample_rate;
     synth->phase -= floor(synth->phase);
     return sample;
@@ -108,7 +113,7 @@ static void engine_rewind(MM_AudioEngine *engine)
     atomic_store_explicit(&engine->posted_audio_time, 0.0, memory_order_relaxed);
 }
 
-static double audio_track_sample(MM_AudioTrack *track, uint64_t sequence_tick)
+static double audio_track_sample(MM_AudioEngine *engine, MM_AudioTrack *track, uint64_t sequence_tick, size_t track_index)
 {
     MM_SequenceTrack *arrangement = track->arrangement;
     const MM_Clip *clip;
@@ -148,13 +153,28 @@ static double audio_track_sample(MM_AudioTrack *track, uint64_t sequence_tick)
     }
 
     while (track->event_index < clip->midi->track.n_events) {
+
         MM_MidiEvent *event = &clip->midi->track.event_arr[track->event_index];
         uint64_t event_tick = clip->project_event_ticks[track->event_index];
         if (event_tick > source_position) break;
-        if (event->status_code == MIDI_NOTE_ON) synth_note_on(&track->synth, event->note_number);
-        else if (event->status_code == MIDI_NOTE_OFF) synth_note_off(&track->synth, event->note_number);
+        if (event->status_code == MIDI_NOTE_ON){
+            synth_note_on(&track->synth, event->note_number);
+
+            // emmit note for TUI
+            atomic_store_explicit( &engine->posted_active_notes[track_index],
+                event->note_number,
+                memory_order_relaxed );
+
+        } else if (event->status_code == MIDI_NOTE_OFF){
+            synth_note_off(&track->synth, event->note_number);
+            
+            // emmit note for TUI
+            atomic_store_explicit( &engine->posted_active_notes[track_index],
+                -1,
+                memory_order_relaxed );
+        }
         track->event_index++;
-    }
+     }
     return synth_sample(&track->synth)
          * atomic_load_explicit(&track->gain, memory_order_relaxed);
 }
@@ -220,6 +240,7 @@ void MM_AudioEngine_render(MM_AudioEngine *engine, float *out, size_t frames)
     double block_peak = 0.0;
     if (!engine || !out) return;
     process_commands(engine);
+
     if (engine->sequence_length_samples == 0
         || engine->rendered_tempo != atomic_load_explicit(&engine->tempo, memory_order_relaxed)) {
         MM_Sequence *sequence = &engine->project->sequence_arr[engine->active_sequence_index];
@@ -237,7 +258,7 @@ void MM_AudioEngine_render(MM_AudioEngine *engine, float *out, size_t frames)
             uint64_t tick = samples_to_ticks(engine, engine->sequence_samples);
             size_t track_index;
             for (track_index = 0; track_index < engine->n_tracks; track_index++)
-                mixed += audio_track_sample(&engine->tracks_arr[track_index], tick);
+                mixed += audio_track_sample(engine, &engine->tracks_arr[track_index], tick, track_index);
             if (fabs(mixed) > block_peak) block_peak = fabs(mixed);
             if (mixed > 1.0) mixed = 1.0;
             else if (mixed < -1.0) mixed = -1.0;
@@ -249,6 +270,7 @@ void MM_AudioEngine_render(MM_AudioEngine *engine, float *out, size_t frames)
         }
         out[frame] = (float)mixed;
     }
+
     {
         double peak = atomic_load_explicit(&engine->posted_output_peak,
                                            memory_order_relaxed) * 0.85;
@@ -284,6 +306,12 @@ int MM_AudioEngine_init_offline(MM_AudioEngine *engine, MM_Project *project,
     atomic_init(&engine->posted_sequence_index, 0);
     atomic_init(&engine->posted_sequence_tick, 0);
     atomic_init(&engine->posted_playing, false);
+
+    // disarm all emmited notes
+    for (size_t i = 0; i < MM_MAX_TRACKS; i++){
+        atomic_init(&engine->posted_active_notes[i], -1);
+    }
+
     engine_rewind(engine);
     return 0;
 }

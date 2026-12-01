@@ -1,6 +1,6 @@
 #define _POSIX_C_SOURCE 200809L
 #include "project/minimidi-proj.h"
-
+#include "common/globals.h"
 #include "common/minimidi-log.h"
 
 #include <stdio.h>

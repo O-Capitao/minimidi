@@ -1,7 +1,7 @@
 #define _POSIX_C_SOURCE 200809L
 #include "project/minimidi-proj-file.h"
-
 #include "common/minimidi-log.h"
+#include "common/globals.h"
 
 #include <ctype.h>
 #include <errno.h>
@@ -11,6 +11,7 @@
 #include <string.h>
 #include <strings.h>
 #include <yaml.h>
+
 
 static int grow(void **array, size_t *count, size_t item_size);
 

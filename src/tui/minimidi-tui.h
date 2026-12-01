@@ -2,6 +2,7 @@
 #define MM_TUI_H
 
 #include "audio/minimidi-audio.h"
+#include "common/globals.h"
 #include "project/minimidi-proj.h"
 #include "common/minimidi-rb.h"
 
@@ -24,7 +25,7 @@ typedef struct MM_TUI {
     MM_Ring_Buffer *cmd_queue;
     MM_AudioEngine *audio_engine;
 
-    WINDOW *grid_derwin; /* alias for the focused pane's window */
+    WINDOW *active_track_pane_win_ptr;
     MM_TUI_TrackPane panes[MM_MAX_TRACKS];
 
     size_t n_panes;
@@ -45,6 +46,10 @@ typedef struct MM_TUI {
     int rows;
     int cols;
 
+    // edit mode - cursor
+    unsigned int playhead_ticks;
+    int playhead_note[MM_MAX_TRACKS];
+
     bool is_running;
     bool is_playing;
     bool modal_shown;
@@ -52,11 +57,13 @@ typedef struct MM_TUI {
     bool bpm_focused;
     bool bpm_editing;
     bool start_screen;
+    bool is_editing;
 
     unsigned int splash_frame;
     char bpm_input[5];
     size_t bpm_input_length;
     bool curses_initialized;
+
 } MM_TUI;
 
 int MM_TUI_init(MM_TUI *tui, MM_Project *project,
