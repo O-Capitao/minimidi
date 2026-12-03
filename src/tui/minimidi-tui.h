@@ -6,6 +6,9 @@
 #include "project/minimidi-proj.h"
 #include "common/minimidi-rb.h"
 
+#include "minimidi-edit.h"
+#include "minimidi-wave.h"
+
 #include <ncurses.h>
 #include <panel.h>
 #include <stdbool.h>
@@ -47,17 +50,27 @@ typedef struct MM_TUI {
     int cols;
 
     // edit mode - cursor
-    unsigned int playhead_ticks;
-    int playhead_note[MM_MAX_TRACKS];
+    uint64_t edit_cursor_tick;
+    int edit_cursor_note;
 
     bool is_running;
     bool is_playing;
-    bool modal_shown;
+    enum { MM_DIALOG_NONE, MM_DIALOG_HELP, MM_DIALOG_WAVE } dialog;
+    MM_WaveEditor *waves[MM_MAX_TRACKS];
+    MM_WaveEditor *wave_draft;
+    size_t help_scroll;
+    size_t sequence;
+    unsigned int seek_serial;
+    bool punching, trim_pending, resize_pending, sequence_editing;
+    char sequence_input[24];
+    size_t sequence_input_length;
+    MM_EditNote punch_note;
+    MM_NoteClipboard clipboard;
     bool mixer_shown;
-    bool bpm_focused;
     bool bpm_editing;
     bool start_screen;
     bool is_editing;
+    bool is_dirty; /* Set by committed session edits, cleared when a project is loaded. */
 
     unsigned int splash_frame;
     char bpm_input[5];

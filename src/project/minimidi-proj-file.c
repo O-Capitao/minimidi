@@ -363,7 +363,8 @@ static int parse_track_configs(yaml_document_t *document, yaml_node_t *mapping,
                 saw_gain = true;
             } else return fail(path, "unknown track-config property");
         }
-        if (!saw_wave || !saw_gain) return fail(path, "track wave and gain are required");
+        if (!saw_wave) config->wave = MM_WAVE_SQUARE;
+        if (!saw_gain) config->gain = 1.0;
     }
     return 0;
 }
@@ -451,8 +452,7 @@ static int parse_sequence_tracks(yaml_document_t *document, yaml_node_t *mapping
              item < items->data.sequence.items.top; item++)
             if (parse_assignment(document, yaml_document_get_node(document, *item),
                                  track, project, path) != 0) return -1;
-        if (track->num_assignments == 0)
-            return fail(path, "sequence track assignment list cannot be empty");
+
     }
     return 0;
 }

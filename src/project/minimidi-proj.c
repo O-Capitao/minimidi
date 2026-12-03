@@ -131,20 +131,26 @@ static double wave_expr_sample(const MM_WaveExpr *expr, double phase)
     return value * expr->amplitude;
 }
 
+int MM_Wavetable_compile(MM_Wavetable *table, const MM_WaveExpr *expr)
+{
+    for (size_t j = 0; j < MM_WAVETABLE_SIZE; j++) {
+        double sample = wave_expr_sample(expr, (double)j / MM_WAVETABLE_SIZE);
+        if (!isfinite(sample)) return -1;
+        table->samples[j] = sample;
+    }
+    return 0;
+}
+
 static int compile_wave_tables(MM_Project *project)
 {
-    size_t i, j;
+    size_t i;
     project->n_wave_tables = project->file->num_wave_shapes;
     project->wave_tables = calloc(project->n_wave_tables, sizeof(*project->wave_tables));
     if (project->n_wave_tables && !project->wave_tables) return -1;
     for (i = 0; i < project->n_wave_tables; i++) {
         project->wave_tables[i].name = project->file->wave_shapes[i].name;
-        for (j = 0; j < MM_WAVETABLE_SIZE; j++) {
-            double sample = wave_expr_sample(project->file->wave_shapes[i].expression,
-                                             (double)j / MM_WAVETABLE_SIZE);
-            if (!isfinite(sample)) return -1;
-            project->wave_tables[i].samples[j] = sample;
-        }
+        if (MM_Wavetable_compile(&project->wave_tables[i],
+                                 project->file->wave_shapes[i].expression)) return -1;
     }
     for (i = 0; i < project->n_tracks; i++) {
         size_t j;
@@ -205,6 +211,7 @@ static int compile_sequence(MM_Project *project, size_t sequence_index)
         size_t index = track_index(project, source_track->config);
         MM_SequenceTrack *target_track = &target->tracks[index];
         target_track->n_clips = source_track->num_assignments;
+        if (!target_track->n_clips) continue;
         target_track->clips = calloc(target_track->n_clips, sizeof(*target_track->clips));
         if (!target_track->clips) return -1;
 
@@ -224,6 +231,10 @@ static int compile_sequence(MM_Project *project, size_t sequence_index)
             clip->source_duration_ticks = scale_duration_ticks(
                 clip->midi->track.total_ticks, clip->midi->header.ppqn,
                 project->ppqn);
+            if (!clip->source_duration_ticks && !clip->midi->track.n_events
+                && assignment->start_ticks < target->length_ticks)
+                clip->source_duration_ticks = assignment->has_length ? assignment->length_ticks
+                    : target->length_ticks - assignment->start_ticks;
             if (clip->source_duration_ticks == 0 || clip->source_duration_ticks == UINT64_MAX)
                 return -1;
             clip->start_tick = assignment->start_ticks;
@@ -289,9 +300,17 @@ void MM_Project_free(MM_Project *project)
     if (!project) return;
     for (i = 0; i < project->n_sequences; i++) {
         if (!project->sequence_arr) break;
-        for (j = 0; j < project->n_tracks; j++)
-            free(project->sequence_arr[i].tracks
-                 ? project->sequence_arr[i].tracks[j].clips : NULL);
+        for (j = 0; project->sequence_arr[i].tracks && j < project->n_tracks; j++) {
+            MM_SequenceTrack *track = &project->sequence_arr[i].tracks[j];
+            for (size_t k = 0; track->clips && k < track->n_clips; k++) {
+                MM_Clip *clip = &track->clips[k];
+                if (!clip->owns_midi) continue;
+                free(clip->midi->track.event_arr);
+                free(clip->midi);
+                free((void *)clip->project_event_ticks);
+            }
+            free(track->clips);
+        }
         free(project->sequence_arr[i].tracks);
     }
     free(project->sequence_arr);

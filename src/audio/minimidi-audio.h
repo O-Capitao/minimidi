@@ -59,6 +59,7 @@ typedef struct MM_AudioEngine {
     _Atomic(uint64_t) posted_sequence_tick;
     _Atomic(int) posted_active_notes[MM_MAX_TRACKS];
     _Atomic(bool) posted_playing;
+    _Atomic(unsigned int) posted_seek;
 
 } MM_AudioEngine;
 

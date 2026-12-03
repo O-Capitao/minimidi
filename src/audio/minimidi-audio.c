@@ -17,14 +17,14 @@ static uint64_t ticks_to_samples(const MM_AudioEngine *engine, uint64_t ticks)
 {
     long double numerator = (long double)ticks * 60.0L * engine->project->file->sample_rate;
     long double denominator = (long double)engine->project->ppqn
-                           * atomic_load_explicit(&engine->tempo, memory_order_relaxed);
+                           * engine->rendered_tempo;
     return (uint64_t)ceill(numerator / denominator);
 }
 
 static uint64_t samples_to_ticks(const MM_AudioEngine *engine, uint64_t samples)
 {
     long double numerator = (long double)samples
-                          * atomic_load_explicit(&engine->tempo, memory_order_relaxed)
+                          * engine->rendered_tempo
                           * engine->project->ppqn;
     long double denominator = 60.0L * engine->project->file->sample_rate;
     return (uint64_t)(numerator / denominator);
@@ -182,8 +182,20 @@ static double audio_track_sample(MM_AudioEngine *engine, MM_AudioTrack *track, u
 static void process_commands(MM_AudioEngine *engine)
 {
     MM_AudioCommand command;
+    unsigned int serial = atomic_load_explicit(&engine->posted_seek, memory_order_relaxed);
     while (MM_Ring_Buffer__pop(engine->cmd_queue, &command)) {
         switch (command.cmd_type) {
+            case MM_CMD_SEEK:
+                if (command.sequence >= engine->project->n_sequences) break;
+                engine->finished = false;
+                engine->playing = command.play;
+                serial = command.serial;
+                engine->active_sequence_play = 1;
+                engine_load_sequence(engine, command.sequence);
+                engine->sequence_samples = ticks_to_samples(engine, command.tick);
+                engine->total_samples = engine->sequence_samples;
+                atomic_store(&engine->posted_sequence_tick, command.tick);
+                break;
             case MM_CMD_PLAY:
                 if (engine->finished) engine_rewind(engine);
                 engine->playing = true;
@@ -201,6 +213,7 @@ static void process_commands(MM_AudioEngine *engine)
         }
     }
     atomic_store_explicit(&engine->posted_playing, engine->playing, memory_order_relaxed);
+    atomic_store_explicit(&engine->posted_seek, serial, memory_order_release);
 }
 
 static void advance_sequence(MM_AudioEngine *engine)
@@ -241,16 +254,13 @@ void MM_AudioEngine_render(MM_AudioEngine *engine, float *out, size_t frames)
     if (!engine || !out) return;
     process_commands(engine);
 
-    if (engine->sequence_length_samples == 0
-        || engine->rendered_tempo != atomic_load_explicit(&engine->tempo, memory_order_relaxed)) {
+    unsigned int tempo = atomic_load_explicit(&engine->tempo, memory_order_relaxed);
+    if (engine->rendered_tempo != tempo) {
         MM_Sequence *sequence = &engine->project->sequence_arr[engine->active_sequence_index];
-        uint64_t tick = atomic_load_explicit(&engine->posted_sequence_tick,
-                                             memory_order_relaxed);
-        uint64_t remaining_ticks = tick < sequence->length_ticks
-            ? sequence->length_ticks - tick : 1;
-        engine->sequence_length_samples = engine->sequence_samples
-                                        + ticks_to_samples(engine, remaining_ticks);
-        engine->rendered_tempo = atomic_load_explicit(&engine->tempo, memory_order_relaxed);
+        uint64_t tick = atomic_load_explicit(&engine->posted_sequence_tick, memory_order_relaxed);
+        engine->rendered_tempo = tempo;
+        engine->sequence_samples = ticks_to_samples(engine, tick);
+        engine->sequence_length_samples = ticks_to_samples(engine, sequence->length_ticks);
     }
     for (frame = 0; frame < frames; frame++) {
         double mixed = 0.0;
@@ -306,6 +316,7 @@ int MM_AudioEngine_init_offline(MM_AudioEngine *engine, MM_Project *project,
     atomic_init(&engine->posted_sequence_index, 0);
     atomic_init(&engine->posted_sequence_tick, 0);
     atomic_init(&engine->posted_playing, false);
+    atomic_init(&engine->posted_seek, 0);
 
     // disarm all emmited notes
     for (size_t i = 0; i < MM_MAX_TRACKS; i++){
