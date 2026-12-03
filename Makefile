@@ -13,15 +13,16 @@ LDLIBS += $(if $(PKG_LIBS),$(PKG_LIBS),-lncursesw -lpanelw -lportaudio -lyaml) -
 LIB_SOURCES = src/midi/minimidi.c src/project/minimidi-proj-file.c \
 	src/project/minimidi-proj.c src/audio/minimidi-audio.c \
 	src/common/minimidi-rb.c src/common/minimidi-log.c
-SOURCES = src/main.c $(LIB_SOURCES) src/tui/minimidi-tui.c
+SOURCES = src/main.c $(LIB_SOURCES) src/tui/minimidi-tui.c src/tui/minimidi-edit.c src/tui/minimidi-wave.c
 OBJS = $(SOURCES:.c=.o)
 DEPS = $(OBJS:.o=.d)
 OUTPUTFILE = minimidi
 TEST_OUTPUT = tests/test_suite
 TEST_SOURCES = tests/test_suite.c $(LIB_SOURCES)
+LOCKFREE_CHECK = tests/lockfree-check
 HEADERS = $(wildcard src/*/*.h)
 
-.PHONY: compile clean test sanitize
+.PHONY: compile clean test sanitize lockfree-check
 
 compile: $(OUTPUTFILE)
 
@@ -39,6 +40,12 @@ $(TEST_OUTPUT): $(TEST_SOURCES) $(HEADERS)
 test: $(TEST_OUTPUT)
 	./$(TEST_OUTPUT)
 
+$(LOCKFREE_CHECK): tests/lockfree-check.c
+	$(CC) $(CFLAGS) -o $@ $<
+
+lockfree-check: $(LOCKFREE_CHECK)
+	./$(LOCKFREE_CHECK)
+
 sanitize:
 	$(MAKE) clean
 	$(MAKE) $(TEST_OUTPUT) CFLAGS="$(CFLAGS) -fsanitize=address,undefined -fno-omit-frame-pointer" \
@@ -48,4 +55,4 @@ sanitize:
 clean:
 	rm -f $(OUTPUTFILE) $(OBJS) $(DEPS) \
 		$(wildcard *.o */*.o) $(wildcard *.d */*.d) \
-		tests/test_suite tests/test_refactor
+		tests/test_suite tests/test_refactor $(LOCKFREE_CHECK)

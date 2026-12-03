@@ -37,6 +37,7 @@ typedef struct MM_Clip {
     uint64_t duration_ticks;
     uint64_t end_tick;
     uint64_t source_duration_ticks; /* rescaled to project PPQN */
+    bool owns_midi; /* session edits own the event array and tick offsets */
     bool loop;
 } MM_Clip;
 
@@ -65,6 +66,7 @@ typedef struct MM_Project {
     size_t n_wave_tables;
 } MM_Project;
 
+int MM_Wavetable_compile(MM_Wavetable *table, const MM_WaveExpr *expr);
 int MM_Project_init(MM_Project *project, const char *filepath);
 void MM_Project_free(MM_Project *project);
 

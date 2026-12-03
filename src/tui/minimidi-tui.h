@@ -2,8 +2,12 @@
 #define MM_TUI_H
 
 #include "audio/minimidi-audio.h"
+#include "common/globals.h"
 #include "project/minimidi-proj.h"
 #include "common/minimidi-rb.h"
+
+#include "minimidi-edit.h"
+#include "minimidi-wave.h"
 
 #include <ncurses.h>
 #include <panel.h>
@@ -23,34 +27,56 @@ typedef struct MM_TUI {
     MM_Project *project;
     MM_Ring_Buffer *cmd_queue;
     MM_AudioEngine *audio_engine;
-    WINDOW *grid_derwin; /* alias for the focused pane's window */
+
+    WINDOW *active_track_pane_win_ptr;
     MM_TUI_TrackPane panes[MM_MAX_TRACKS];
+
     size_t n_panes;
     size_t focused_pane;
     WINDOW *playback_derwin;
     WINDOW *modal_win;
     PANEL *modal_panel;
+
     size_t selected_track_index;
     uint64_t logical_start_tick;
     uint64_t logical_width_ticks;
     unsigned int ticks_per_col;
     unsigned int beats_in_bar;
     unsigned int fps;
+
     int logical_start_note;
     int visible_notes;
     int rows;
     int cols;
+
+    // edit mode - cursor
+    uint64_t edit_cursor_tick;
+    int edit_cursor_note;
+
     bool is_running;
     bool is_playing;
-    bool modal_shown;
+    enum { MM_DIALOG_NONE, MM_DIALOG_HELP, MM_DIALOG_WAVE } dialog;
+    MM_WaveEditor *waves[MM_MAX_TRACKS];
+    MM_WaveEditor *wave_draft;
+    size_t help_scroll;
+    size_t sequence;
+    unsigned int seek_serial;
+    bool punching, trim_pending, resize_pending, sequence_editing;
+    char sequence_input[24];
+    size_t sequence_input_length;
+    MM_EditNote punch_note;
+    MM_NoteClipboard clipboard;
     bool mixer_shown;
-    bool bpm_focused;
     bool bpm_editing;
     bool start_screen;
+    bool is_editing;
+    bool is_dirty; /* Set by committed session edits, cleared when a project is loaded. */
+
     unsigned int splash_frame;
     char bpm_input[5];
     size_t bpm_input_length;
     bool curses_initialized;
+
 } MM_TUI;
 
 int MM_TUI_init(MM_TUI *tui, MM_Project *project,

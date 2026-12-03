@@ -1,8 +1,11 @@
 #include "audio/minimidi-audio.h"
 
+#include "common/globals.h"
 #include "common/minimidi-log.h"
 
 #include <math.h>
+#include <stdatomic.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -14,14 +17,14 @@ static uint64_t ticks_to_samples(const MM_AudioEngine *engine, uint64_t ticks)
 {
     long double numerator = (long double)ticks * 60.0L * engine->project->file->sample_rate;
     long double denominator = (long double)engine->project->ppqn
-                           * atomic_load_explicit(&engine->tempo, memory_order_relaxed);
+                           * engine->rendered_tempo;
     return (uint64_t)ceill(numerator / denominator);
 }
 
 static uint64_t samples_to_ticks(const MM_AudioEngine *engine, uint64_t samples)
 {
     long double numerator = (long double)samples
-                          * atomic_load_explicit(&engine->tempo, memory_order_relaxed)
+                          * engine->rendered_tempo
                           * engine->project->ppqn;
     long double denominator = 60.0L * engine->project->file->sample_rate;
     return (uint64_t)(numerator / denominator);
@@ -43,13 +46,14 @@ static void synth_note_off(MM_Synth *synth, uint8_t note)
 {
     if (synth->note_on && synth->active_note == note) synth->note_on = false;
 }
-
 static double synth_sample(MM_Synth *synth)
 {
     double sample;
     double frequency;
     if (!synth->note_on) return 0.0;
+
     frequency = 440.0 * pow(2.0, ((int)synth->active_note - 69) / 12.0);
+    
     if (synth->wavetable) {
         double position = synth->phase * MM_WAVETABLE_SIZE;
         size_t index = (size_t)position;
@@ -71,6 +75,7 @@ static double synth_sample(MM_Synth *synth)
             sample = 0.0;
             break;
     }
+    
     synth->phase += frequency / synth->sample_rate;
     synth->phase -= floor(synth->phase);
     return sample;
@@ -108,7 +113,7 @@ static void engine_rewind(MM_AudioEngine *engine)
     atomic_store_explicit(&engine->posted_audio_time, 0.0, memory_order_relaxed);
 }
 
-static double audio_track_sample(MM_AudioTrack *track, uint64_t sequence_tick)
+static double audio_track_sample(MM_AudioEngine *engine, MM_AudioTrack *track, uint64_t sequence_tick, size_t track_index)
 {
     MM_SequenceTrack *arrangement = track->arrangement;
     const MM_Clip *clip;
@@ -148,13 +153,28 @@ static double audio_track_sample(MM_AudioTrack *track, uint64_t sequence_tick)
     }
 
     while (track->event_index < clip->midi->track.n_events) {
+
         MM_MidiEvent *event = &clip->midi->track.event_arr[track->event_index];
         uint64_t event_tick = clip->project_event_ticks[track->event_index];
         if (event_tick > source_position) break;
-        if (event->status_code == MIDI_NOTE_ON) synth_note_on(&track->synth, event->note_number);
-        else if (event->status_code == MIDI_NOTE_OFF) synth_note_off(&track->synth, event->note_number);
+        if (event->status_code == MIDI_NOTE_ON){
+            synth_note_on(&track->synth, event->note_number);
+
+            // emmit note for TUI
+            atomic_store_explicit( &engine->posted_active_notes[track_index],
+                event->note_number,
+                memory_order_relaxed );
+
+        } else if (event->status_code == MIDI_NOTE_OFF){
+            synth_note_off(&track->synth, event->note_number);
+            
+            // emmit note for TUI
+            atomic_store_explicit( &engine->posted_active_notes[track_index],
+                -1,
+                memory_order_relaxed );
+        }
         track->event_index++;
-    }
+     }
     return synth_sample(&track->synth)
          * atomic_load_explicit(&track->gain, memory_order_relaxed);
 }
@@ -162,8 +182,20 @@ static double audio_track_sample(MM_AudioTrack *track, uint64_t sequence_tick)
 static void process_commands(MM_AudioEngine *engine)
 {
     MM_AudioCommand command;
+    unsigned int serial = atomic_load_explicit(&engine->posted_seek, memory_order_relaxed);
     while (MM_Ring_Buffer__pop(engine->cmd_queue, &command)) {
         switch (command.cmd_type) {
+            case MM_CMD_SEEK:
+                if (command.sequence >= engine->project->n_sequences) break;
+                engine->finished = false;
+                engine->playing = command.play;
+                serial = command.serial;
+                engine->active_sequence_play = 1;
+                engine_load_sequence(engine, command.sequence);
+                engine->sequence_samples = ticks_to_samples(engine, command.tick);
+                engine->total_samples = engine->sequence_samples;
+                atomic_store(&engine->posted_sequence_tick, command.tick);
+                break;
             case MM_CMD_PLAY:
                 if (engine->finished) engine_rewind(engine);
                 engine->playing = true;
@@ -181,6 +213,7 @@ static void process_commands(MM_AudioEngine *engine)
         }
     }
     atomic_store_explicit(&engine->posted_playing, engine->playing, memory_order_relaxed);
+    atomic_store_explicit(&engine->posted_seek, serial, memory_order_release);
 }
 
 static void advance_sequence(MM_AudioEngine *engine)
@@ -220,16 +253,14 @@ void MM_AudioEngine_render(MM_AudioEngine *engine, float *out, size_t frames)
     double block_peak = 0.0;
     if (!engine || !out) return;
     process_commands(engine);
-    if (engine->sequence_length_samples == 0
-        || engine->rendered_tempo != atomic_load_explicit(&engine->tempo, memory_order_relaxed)) {
+
+    unsigned int tempo = atomic_load_explicit(&engine->tempo, memory_order_relaxed);
+    if (engine->rendered_tempo != tempo) {
         MM_Sequence *sequence = &engine->project->sequence_arr[engine->active_sequence_index];
-        uint64_t tick = atomic_load_explicit(&engine->posted_sequence_tick,
-                                             memory_order_relaxed);
-        uint64_t remaining_ticks = tick < sequence->length_ticks
-            ? sequence->length_ticks - tick : 1;
-        engine->sequence_length_samples = engine->sequence_samples
-                                        + ticks_to_samples(engine, remaining_ticks);
-        engine->rendered_tempo = atomic_load_explicit(&engine->tempo, memory_order_relaxed);
+        uint64_t tick = atomic_load_explicit(&engine->posted_sequence_tick, memory_order_relaxed);
+        engine->rendered_tempo = tempo;
+        engine->sequence_samples = ticks_to_samples(engine, tick);
+        engine->sequence_length_samples = ticks_to_samples(engine, sequence->length_ticks);
     }
     for (frame = 0; frame < frames; frame++) {
         double mixed = 0.0;
@@ -237,7 +268,7 @@ void MM_AudioEngine_render(MM_AudioEngine *engine, float *out, size_t frames)
             uint64_t tick = samples_to_ticks(engine, engine->sequence_samples);
             size_t track_index;
             for (track_index = 0; track_index < engine->n_tracks; track_index++)
-                mixed += audio_track_sample(&engine->tracks_arr[track_index], tick);
+                mixed += audio_track_sample(engine, &engine->tracks_arr[track_index], tick, track_index);
             if (fabs(mixed) > block_peak) block_peak = fabs(mixed);
             if (mixed > 1.0) mixed = 1.0;
             else if (mixed < -1.0) mixed = -1.0;
@@ -249,6 +280,7 @@ void MM_AudioEngine_render(MM_AudioEngine *engine, float *out, size_t frames)
         }
         out[frame] = (float)mixed;
     }
+
     {
         double peak = atomic_load_explicit(&engine->posted_output_peak,
                                            memory_order_relaxed) * 0.85;
@@ -284,6 +316,13 @@ int MM_AudioEngine_init_offline(MM_AudioEngine *engine, MM_Project *project,
     atomic_init(&engine->posted_sequence_index, 0);
     atomic_init(&engine->posted_sequence_tick, 0);
     atomic_init(&engine->posted_playing, false);
+    atomic_init(&engine->posted_seek, 0);
+
+    // disarm all emmited notes
+    for (size_t i = 0; i < MM_MAX_TRACKS; i++){
+        atomic_init(&engine->posted_active_notes[i], -1);
+    }
+
     engine_rewind(engine);
     return 0;
 }

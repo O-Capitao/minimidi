@@ -1,7 +1,9 @@
 #include "tui/minimidi-tui.h"
 
+#include "common/globals.h"
 #include "common/minimidi-log.h"
 
+#include <errno.h>
 #include <inttypes.h>
 #include <locale.h>
 #include <math.h>
@@ -16,21 +18,22 @@
 #define LINES_PER_SEMITONE 2
 #define PIANO_HEADER_HEIGHT 2
 #define MIN_PANE_GRID_ROWS (6 * LINES_PER_SEMITONE + 2)
-#define KEY_CTRL_UP (KEY_MAX + 1)
-#define KEY_CTRL_DOWN (KEY_MAX + 2)
+#define FOCUSED_PANE_EXTRA_ROWS 3
 #define MIN_ROWS 12
 #define MIN_COLS 40
+#define MAX_KEYS_PER_REDRAW 64
+#define DEFAULT_ESCAPE_DELAY_MS 35
 
 static const char *ALL_NOTES[] = {
     "C", "Db", "D", "Eb", "E", "F", "Gb", "G", "Ab", "A", "Bb", "B"
 };
 
 static const char *MINIMIDI_LOGO[] = {
-    "#   #    #    #   #    #    #   #    #    ####     #  ",
-    "## ##         ##  #         ## ##         #   #       ",
-    "# # #    #    # # #    #    # # #    #    #   #    #  ",
-    "#   #    #    #  ##    #    #   #    #    #   #    #  ",
-    "#   #    #    #   #    #    #   #    #    ####     #  "
+    "#   ##.  ##.  #   ##.  ##.  #   ##.  ##.  #####.   ##.",
+    "## ###.  ##.  ##  ##.  ##.  ## ###.  ##.  #   ##.  ##.",
+    "# # ##.  ##.  #.# ##.  ##.  # # ##.  ##.  #   ##.  ##.",
+    "#   ##.  ##.  #. ###.  ##.  #   ##.  ##.  #   ##.  ##.",
+    "#   ##.  ##.  #.  ##.  ##.  #   ##.  ##.  #####.   ##."
 };
 
 enum {
@@ -47,7 +50,9 @@ enum {
     METER_RED,
     SPLASH_WHITE,
     FAINT_GRAY,
-    GRAY_BLOCK
+    GRAY_BLOCK,
+    MODE_EDIT,
+    MODE_PUNCH
 };
 
 #define MIXER_MIN_GAIN_DB (-60.0)
@@ -72,15 +77,34 @@ static double output_peak_to_db(double peak)
 
 static uint64_t active_sequence_tick(const MM_TUI *tui)
 {
-    return atomic_load_explicit(&tui->audio_engine->posted_sequence_tick,
-                                memory_order_relaxed);
+    return tui->edit_cursor_tick;
 }
 
 static size_t active_sequence_index(const MM_TUI *tui)
 {
-    size_t index = atomic_load_explicit(&tui->audio_engine->posted_sequence_index,
-                                        memory_order_relaxed);
-    return index < tui->project->n_sequences ? index : 0;
+    return tui->sequence;
+}
+
+static MM_SequenceTrack *focused_track(const MM_TUI *tui)
+{
+    return &tui->project->sequence_arr[tui->sequence].tracks[tui->selected_track_index];
+}
+
+static int first_note_in_track(const MM_TUI *tui, size_t index, uint64_t *first_tick)
+{
+    MM_EditNote note;
+    if (index >= tui->project->n_tracks) return -1;
+    const MM_SequenceTrack *track = &tui->project->sequence_arr[tui->sequence].tracks[index];
+    if (!MM_Edit_find(track, 0, -1, true, &note)) return -1;
+    if (first_tick) *first_tick = note.start;
+    return note.pitch;
+}
+
+static void select_pitch(MM_TUI *tui)
+{
+    MM_EditNote note;
+    tui->edit_cursor_note = MM_Edit_find(focused_track(tui), tui->edit_cursor_tick,
+                                         -1, true, &note) ? note.pitch : 69;
 }
 
 static void snap_to_first_event(MM_TUI *tui);
@@ -97,7 +121,7 @@ static void save_focused_pane(MM_TUI *tui)
 static void load_focused_pane(MM_TUI *tui)
 {
     MM_TUI_TrackPane *pane = &tui->panes[tui->focused_pane];
-    tui->grid_derwin = pane->window;
+    tui->active_track_pane_win_ptr = pane->window;
     tui->selected_track_index = pane->track_index;
     tui->logical_start_tick = pane->start_tick;
     tui->logical_start_note = pane->start_note;
@@ -131,7 +155,7 @@ static void destroy_windows(MM_TUI *tui)
             tui->panes[i].window = NULL;
         }
     }
-    tui->grid_derwin = NULL;
+    tui->active_track_pane_win_ptr = NULL;
 }
 
 static void update_sizes(MM_TUI *tui)
@@ -140,8 +164,8 @@ static void update_sizes(MM_TUI *tui)
     int grid_cols;
     uint64_t cursor;
 
-    if (!tui->grid_derwin) return;
-    getmaxyx(tui->grid_derwin, grid_rows, grid_cols);
+    if (!tui->active_track_pane_win_ptr) return;
+    getmaxyx(tui->active_track_pane_win_ptr, grid_rows, grid_cols);
     tui->visible_notes = (grid_rows - 2) / LINES_PER_SEMITONE;
     if (tui->visible_notes < 1) tui->visible_notes = 1;
     tui->logical_width_ticks = grid_cols > GRID_LEFT_LABELS_WIDTH + 1
@@ -156,7 +180,8 @@ static void update_sizes(MM_TUI *tui)
 
 static int create_windows(MM_TUI *tui)
 {
-    int modal_width = 34;
+    log_debug("%s", "tui -> create_windows");
+    int modal_width = 64;
 
     int header_rows = PIANO_HEADER_HEIGHT;
     int available;
@@ -168,21 +193,29 @@ static int create_windows(MM_TUI *tui)
     if (tui->rows < MIN_ROWS || tui->cols < MIN_COLS) return 0;
 
     available = tui->rows - header_rows - BOTT_BAR_HEIGHT;
-    pane_count = (size_t)(available / MIN_PANE_GRID_ROWS);
+    pane_count = (size_t)((available - FOCUSED_PANE_EXTRA_ROWS) / MIN_PANE_GRID_ROWS);
     if (pane_count < 1) pane_count = 1;
     if (pane_count > tui->project->n_tracks) pane_count = tui->project->n_tracks;
     if (pane_count > MM_MAX_TRACKS) pane_count = MM_MAX_TRACKS;
     tui->n_panes = pane_count;
     if (tui->focused_pane >= pane_count) tui->focused_pane = pane_count - 1;
+    int pane_height = pane_count == 1 ? available
+        : (available - FOCUSED_PANE_EXTRA_ROWS) / (int)pane_count;
+    int gap_count = pane_count == 1 ? 0
+        : (available - FOCUSED_PANE_EXTRA_ROWS) % (int)pane_count;
+    int top = header_rows;
     for (size_t i = 0; i < pane_count; i++) {
-        int top = header_rows + (int)i * available / (int)pane_count;
-        int bottom = header_rows + (int)(i + 1) * available / (int)pane_count;
+        int height = pane_height;
+        if (pane_count > 1 && i == tui->focused_pane) height += FOCUSED_PANE_EXTRA_ROWS;
         MM_TUI_TrackPane *pane = &tui->panes[i];
-        pane->window = derwin(stdscr, bottom - top, tui->cols, top, 0);
+        pane->window = derwin(stdscr, height, tui->cols, top, 0);
         if (!pane->window) return -1;
+        /* Use remainder rows as gaps to keep every inactive pane the same height. */
+        top += height;
+        if ((int)i < gap_count) top++;
         if (!pane->initialized) {
             pane->track_index = i;
-            tui->grid_derwin = pane->window;
+            tui->active_track_pane_win_ptr = pane->window;
             tui->selected_track_index = i;
             tui->logical_start_tick = 0;
             tui->logical_start_note = 0;
@@ -196,22 +229,47 @@ static int create_windows(MM_TUI *tui)
     load_focused_pane(tui);
     tui->playback_derwin = derwin(stdscr, 4, 25, 5, 10);
     if (modal_width > tui->cols - 4) modal_width = tui->cols - 4;
-    tui->modal_win = newwin(7, modal_width, (tui->rows - 7) / 2,
+    int height = tui->rows < 16 ? tui->rows - 2 : 14;
+    tui->modal_win = newwin(height, modal_width, (tui->rows - height) / 2,
                             (tui->cols - modal_width) / 2);
-    if (!tui->grid_derwin || !tui->playback_derwin || !tui->modal_win)
+    if (!tui->active_track_pane_win_ptr || !tui->playback_derwin || !tui->modal_win)
         return -1;
     tui->modal_panel = new_panel(tui->modal_win);
     if (!tui->modal_panel) return -1;
-    if (!tui->modal_shown) hide_panel(tui->modal_panel);
+    if (!tui->dialog) hide_panel(tui->modal_panel);
     update_sizes(tui);
     return 0;
 }
 
-static void push_command(MM_TUI *tui, CommandType type)
+static bool seek(MM_TUI *tui, size_t sequence, uint64_t tick, bool play)
 {
-    MM_AudioCommand command;
-    command.cmd_type = type;
-    if (!MM_Ring_Buffer__push(tui->cmd_queue, &command)) beep();
+    MM_AudioCommand cmd = {.cmd_type = MM_CMD_SEEK, .sequence = sequence,
+                           .tick = tick, .play = play, .serial = tui->seek_serial + 1};
+    if (!MM_Ring_Buffer__push(tui->cmd_queue, &cmd)) {
+        beep();
+        return false;
+    }
+    tui->sequence = sequence;
+    tui->edit_cursor_tick = tick;
+    tui->seek_serial = cmd.serial;
+    tui->is_playing = play;
+    return true;
+}
+
+static bool suspend_audio(MM_TUI *tui)
+{
+    if (!tui->audio_engine->pa_st || Pa_StopStream(tui->audio_engine->pa_st) == paNoError)
+        return true;
+    beep();
+    return false;
+}
+
+static void resume_audio(MM_TUI *tui)
+{
+    if (tui->audio_engine->pa_st && Pa_StartStream(tui->audio_engine->pa_st) != paNoError) {
+        log_error("%s", "Cannot restart audio stream");
+        tui->is_running = false;
+    }
 }
 
 static int note_row(const MM_TUI *tui, int note)
@@ -221,166 +279,421 @@ static int note_row(const MM_TUI *tui, int note)
     int offset = note - tui->logical_start_note;
 
     if (offset < 0 || offset >= tui->visible_notes) return -1;
-    getmaxyx(tui->grid_derwin, grid_rows, grid_cols);
+    getmaxyx(tui->active_track_pane_win_ptr, grid_rows, grid_cols);
     (void)grid_cols;
     return grid_rows - 2 - offset * LINES_PER_SEMITONE;
 }
 
 static void snap_to_first_event(MM_TUI *tui)
 {
-    MM_Sequence *sequence;
-    MM_SequenceTrack *track;
-    uint64_t first_tick = UINT64_MAX;
-    int first_note = -1;
-    size_t clip_index;
-
-    if (!tui->project->n_sequences || tui->selected_track_index >= tui->project->n_tracks)
-        return;
-    sequence = &tui->project->sequence_arr[active_sequence_index(tui)];
-    track = &sequence->tracks[tui->selected_track_index];
-    for (clip_index = 0; clip_index < track->n_clips; clip_index++) {
-        const MM_Clip *clip = &track->clips[clip_index];
-        size_t event_index;
-        for (event_index = 0; event_index < clip->midi->track.n_events; event_index++) {
-            const MM_MidiEvent *event = &clip->midi->track.event_arr[event_index];
-            uint64_t tick;
-            if (event->status_code != MIDI_NOTE_ON) continue;
-            tick = clip->start_tick + clip->project_event_ticks[event_index];
-            if (tick >= clip->end_tick) continue;
-            if (tick < first_tick) {
-                first_tick = tick;
-                first_note = event->note_number;
-            }
-        }
+    int pitch = first_note_in_track(tui, tui->selected_track_index, NULL);
+    if (tui->is_editing) {
+        select_pitch(tui);
+        pitch = tui->edit_cursor_note;
     }
-    if (first_note < 0) return;
-    tui->logical_start_tick = first_tick
-        / ((uint64_t)tui->project->ppqn * tui->beats_in_bar)
-        * ((uint64_t)tui->project->ppqn * tui->beats_in_bar);
-    tui->logical_start_note = first_note > tui->visible_notes / 2
-        ? first_note - tui->visible_notes / 2 : 0;
+    if (pitch < 0) pitch = 69;
+    tui->logical_start_note = pitch > tui->visible_notes / 2
+        ? pitch - tui->visible_notes / 2 : 0;
 }
 
-static void handle_input(MM_TUI *tui)
+static void punch(MM_TUI *tui)
 {
-    int key = getch();
+    if (!suspend_audio(tui)) return;
+    MM_SequenceTrack *track = focused_track(tui);
+    uint64_t length = tui->project->sequence_arr[tui->sequence].length_ticks;
+    tui->punching = MM_Edit_find(track, tui->edit_cursor_tick, tui->edit_cursor_note,
+                                 false, &tui->punch_note);
+    if (!tui->punching) {
+        tui->punching = MM_Edit_insert(track, length, tui->edit_cursor_tick,
+                                       tui->edit_cursor_note, tui->ticks_per_col, &tui->punch_note);
+        if (tui->punching) tui->is_dirty = true;
+    }
+    if (!tui->punching) {
+        beep();
+        resume_audio(tui);
+    }
+}
+
+static void copy_current_note(MM_TUI *tui)
+{
+    MM_EditNote note = tui->punch_note;
+    MM_SequenceTrack *track = focused_track(tui);
+    if (!tui->punching
+        && !MM_Edit_find(track, tui->edit_cursor_tick, tui->edit_cursor_note, false, &note)) {
+        beep();
+        return;
+    }
+    if (!MM_Edit_copy(track, &note, &tui->clipboard)) beep();
+}
+
+static void paste_note(MM_TUI *tui)
+{
+    if (!tui->clipboard.valid) { beep(); return; }
+    if (!suspend_audio(tui)) return;
+    MM_EditNote note;
+    uint64_t length = tui->project->sequence_arr[tui->sequence].length_ticks;
+    if (MM_Edit_paste(focused_track(tui), length, tui->edit_cursor_tick,
+                      tui->edit_cursor_note, &tui->clipboard, &note)) {
+        tui->is_dirty = true;
+    } else {
+        beep();
+    }
+    resume_audio(tui);
+}
+
+static void punch_key(MM_TUI *tui, int key)
+{
+    MM_EditNote n = tui->punch_note;
+    uint64_t x = tui->edit_cursor_tick;
+    uint64_t step = tui->ticks_per_col;
+    bool deleting = key == KEY_DC || key == KEY_BACKSPACE || key == 127 || key == '\b';
+    if (key == 27 || deleting) {
+        if (deleting) {
+            if (!MM_Edit_delete(focused_track(tui), &n)) { beep(); return; }
+            tui->is_dirty = true;
+            tui->punch_note = (MM_EditNote){0};
+        }
+        tui->punching = tui->trim_pending = tui->resize_pending = false;
+        resume_audio(tui);
+        return;
+    }
+    if (key == 's' || key == 'S') {
+        tui->trim_pending = true;
+        tui->resize_pending = false;
+        return;
+    }
+    if (key == 'r') {
+        tui->resize_pending = true;
+        tui->trim_pending = false;
+        return;
+    }
+    bool trim = tui->trim_pending;
+    bool resize = tui->resize_pending;
+    tui->trim_pending = tui->resize_pending = false;
+    if (key == KEY_LEFT || key == KEY_RIGHT) {
+        if (resize) {
+            if (key == KEY_LEFT) {
+                uint64_t removable = n.end - n.start - 1;
+                n.end -= step < removable ? step : removable;
+                if (x >= n.end) x = n.end - 1;
+            } else {
+                uint64_t room = n.upper - n.end;
+                n.end += step < room ? step : room;
+            }
+        } else if (trim) {
+            if (key == KEY_LEFT) n.start = x;
+            else if (x > n.start) { n.end = x; x--; }
+            else { beep(); return; }
+        } else {
+            if (key == KEY_LEFT) x -= x - n.start > step ? step : x - n.start;
+            else x += n.end - 1 - x > step ? step : n.end - 1 - x;
+            tui->edit_cursor_tick = x;
+            return;
+        }
+    } else if (key == 'h' || key == 'l') {
+        if (key == 'h') {
+            if (step > n.start - n.lower) step = n.start - n.lower;
+            n.start -= step;
+            n.end -= step;
+            x -= step;
+        } else {
+            if (step > n.upper - n.end) step = n.upper - n.end;
+            n.start += step;
+            n.end += step;
+            x += step;
+        }
+    } else if (key == 'k' && n.pitch < 127) n.pitch++;
+    else if (key == 'j' && n.pitch > 0) n.pitch--;
+    else return;
+    if (n.start == tui->punch_note.start && n.end == tui->punch_note.end
+        && n.pitch == tui->punch_note.pitch) return;
+    if (!MM_Edit_replace(focused_track(tui), &n)) { beep(); return; }
+    tui->is_dirty = true;
+    tui->punch_note = n;
+    tui->edit_cursor_note = n.pitch;
+    tui->edit_cursor_tick = x;
+}
+
+static void close_dialog(MM_TUI *tui, bool apply)
+{
+    if (tui->dialog == MM_DIALOG_WAVE) {
+        MM_WaveEditor *draft = tui->wave_draft;
+        if (apply) {
+            MM_WaveEditor baseline = {0};
+            MM_WaveEditor *old = tui->waves[tui->selected_track_index];
+            if (!old && !MM_WaveEditor_open(&baseline, tui->project, tui->selected_track_index)) {
+                beep();
+                return;
+            }
+            bool changed = !MM_WaveEditor_equal(draft, old ? old : &baseline);
+            MM_WaveExpr_free(baseline.root);
+            if (!changed) {
+                close_dialog(tui, false);
+                return;
+            }
+            MM_Wavetable table = {0};
+            if (MM_Wavetable_compile(&table, draft->root)) { beep(); return; }
+            if (!suspend_audio(tui)) return;
+            draft->table = table;
+            tui->waves[tui->selected_track_index] = draft;
+            tui->audio_engine->tracks_arr[tui->selected_track_index].synth.wavetable = &draft->table;
+            if (old) MM_WaveExpr_free(old->root);
+            free(old);
+            tui->wave_draft = NULL;
+            tui->is_dirty = true;
+            resume_audio(tui);
+        } else {
+            MM_WaveExpr_free(draft->root);
+            free(draft);
+            tui->wave_draft = NULL;
+        }
+    }
+    tui->dialog = MM_DIALOG_NONE;
+    hide_panel(tui->modal_panel);
+}
+
+static void open_wave_dialog(MM_TUI *tui)
+{
+    MM_WaveEditor *draft = calloc(1, sizeof(*draft));
+    if (!draft) { beep(); return; }
+    MM_WaveEditor *current = tui->waves[tui->selected_track_index];
+    bool ready = current ? MM_WaveEditor_copy(draft, current)
+        : MM_WaveEditor_open(draft, tui->project, tui->selected_track_index);
+    if (!ready) {
+        free(draft);
+        beep();
+        return;
+    }
+    tui->wave_draft = draft;
+    tui->dialog = MM_DIALOG_WAVE;
+    show_panel(tui->modal_panel);
+}
+
+static void toggle_mixer(MM_TUI *tui)
+{
+    save_focused_pane(tui);
+    tui->mixer_shown = !tui->mixer_shown;
+    if (!tui->mixer_shown) {
+        load_focused_pane(tui);
+        if (tui->is_editing) select_pitch(tui);
+        update_sizes(tui);
+    }
+}
+
+static void select_track(MM_TUI *tui, size_t index)
+{
+    if (index >= tui->project->n_tracks) { beep(); return; }
+    tui->selected_track_index = index;
+    if (tui->mixer_shown) tui->panes[tui->focused_pane].track_index = index;
+    else snap_to_first_event(tui);
+}
+
+static void select_sequence(MM_TUI *tui, size_t index)
+{
+    if (index >= tui->project->n_sequences) { beep(); return; }
+    if (seek(tui, index, 0, tui->is_playing)) {
+        set_timeline_start(tui, 0);
+        snap_to_first_event(tui);
+    }
+}
+
+static void handle_input(MM_TUI *tui, int key)
+{
     uint64_t bar = (uint64_t)tui->project->ppqn * tui->beats_in_bar;
 
-    if (key == ERR) return;
     if (tui->start_screen) {
         tui->start_screen = false;
         return;
     }
-    if (tui->mixer_shown && tui->bpm_editing) {
+    if (key == 'q') {
+        tui->is_running = false;
+        return;
+    }
+    if (!tui->active_track_pane_win_ptr) {
+        return;
+    }
+    if (tui->dialog) {
+        if (tui->dialog == MM_DIALOG_HELP) {
+            if (key == 27 || key == '?' || key == KEY_F(1)) close_dialog(tui, false);
+            else if (key == KEY_UP && tui->help_scroll) tui->help_scroll--;
+            else if (key == KEY_DOWN) tui->help_scroll++;
+            else if (key == KEY_PPAGE) {
+                size_t page = (size_t)(getmaxy(tui->modal_win) - 5);
+                tui->help_scroll = tui->help_scroll > page ? tui->help_scroll - page : 0;
+            } else if (key == KEY_NPAGE) {
+                tui->help_scroll += (size_t)(getmaxy(tui->modal_win) - 5);
+            }
+        } else {
+            MM_WaveEditor *draft = tui->wave_draft;
+            if (key == 27) {
+                if (draft->input[0]) draft->input[0] = 0;
+                else close_dialog(tui, false);
+            } else if ((key == '\n' || key == KEY_ENTER) && !draft->input[0]) {
+                close_dialog(tui, true);
+            } else {
+                MM_WaveEditor_key(draft, tui->project, key);
+            }
+        }
+        return;
+    }
+    if (tui->bpm_editing) {
         if (key >= '0' && key <= '9' && tui->bpm_input_length < sizeof(tui->bpm_input) - 1) {
             tui->bpm_input[tui->bpm_input_length++] = (char)key;
-            tui->bpm_input[tui->bpm_input_length] = '\0';
+            tui->bpm_input[tui->bpm_input_length] = 0;
         } else if (key == KEY_BACKSPACE || key == 127 || key == '\b') {
-            if (tui->bpm_input_length) tui->bpm_input[--tui->bpm_input_length] = '\0';
+            if (tui->bpm_input_length) tui->bpm_input[--tui->bpm_input_length] = 0;
         } else if (key == 27) {
             tui->bpm_editing = false;
         } else if (key == '\n' || key == KEY_ENTER) {
             unsigned int bpm = (unsigned int)strtoul(tui->bpm_input, NULL, 10);
-            if (bpm >= 20 && bpm <= 300) {
-                atomic_store_explicit(&tui->audio_engine->tempo, bpm, memory_order_relaxed);
-            } else beep();
+            if (bpm < 20 || bpm > 300) { beep(); return; }
+            if (bpm != atomic_load_explicit(&tui->audio_engine->tempo, memory_order_relaxed))
+                tui->is_dirty = true;
+            atomic_store_explicit(&tui->audio_engine->tempo, bpm, memory_order_relaxed);
             tui->bpm_editing = false;
         }
         return;
     }
-    if (tui->mixer_shown && key >= '0' && key <= '9') {
-        tui->bpm_editing = true;
-        tui->bpm_input_length = 1;
-        tui->bpm_input[0] = (char)key;
-        tui->bpm_input[1] = '\0';
-        return;
-    }
-    if (!tui->mixer_shown && key >= '1' && key <= '4') {
-        size_t index = (size_t)(key - '1');
-        if (index < tui->project->n_tracks && index != tui->selected_track_index) {
-            tui->selected_track_index = index;
-            snap_to_first_event(tui);
+    if (tui->sequence_editing) {
+        if (key >= '0' && key <= '9'
+            && tui->sequence_input_length < sizeof(tui->sequence_input) - 1) {
+            tui->sequence_input[tui->sequence_input_length++] = (char)key;
+            tui->sequence_input[tui->sequence_input_length] = 0;
+        } else if (key == KEY_BACKSPACE || key == 127 || key == '\b') {
+            if (tui->sequence_input_length) tui->sequence_input[--tui->sequence_input_length] = 0;
+        } else if (key == 27) {
+            tui->sequence_editing = false;
+        } else if (key == '\n' || key == KEY_ENTER) {
+            errno = 0;
+            unsigned long long number = strtoull(tui->sequence_input, NULL, 10);
+            if (errno || !number || number > tui->project->n_sequences) { beep(); return; }
+            select_sequence(tui, (size_t)number - 1);
+            tui->sequence_editing = false;
         }
         return;
     }
+    if (key == '?' || key == KEY_F(1)) {
+        tui->dialog = MM_DIALOG_HELP;
+        tui->help_scroll = 0;
+        show_panel(tui->modal_panel);
+        return;
+    }
+    if (key == 'c' && tui->is_editing && !tui->mixer_shown) {
+        copy_current_note(tui);
+        tui->trim_pending = tui->resize_pending = false;
+        return;
+    }
+    if (tui->punching) {
+        punch_key(tui, key);
+        goto follow_cursor;
+    }
+    if (key >= '1' && key <= '4') {
+        select_track(tui, (size_t)(key - '1'));
+        goto follow_cursor;
+    }
     switch (key) {
-        case KEY_CTRL_UP:
-        case KEY_CTRL_DOWN:
+        case '\t':
+        case KEY_BTAB:
             if (!tui->mixer_shown && tui->n_panes > 1) {
                 save_focused_pane(tui);
-                if (key == KEY_CTRL_UP && tui->focused_pane > 0)
-                    tui->focused_pane--;
-                if (key == KEY_CTRL_DOWN && tui->focused_pane + 1 < tui->n_panes)
-                    tui->focused_pane++;
+                if (key == '\t') tui->focused_pane = (tui->focused_pane + 1) % tui->n_panes;
+                else tui->focused_pane = (tui->focused_pane + tui->n_panes - 1) % tui->n_panes;
                 load_focused_pane(tui);
+                if (tui->is_editing) select_pitch(tui);
                 update_sizes(tui);
             }
             break;
-        case 'q': case 'Q':
-            tui->is_running = false;
+        case 27:
+            if (tui->mixer_shown) { toggle_mixer(tui); break; }
+            if (!tui->is_editing) break;
+            /* Fall through. */
+        case 'e':
+            if (!seek(tui, tui->sequence, tui->edit_cursor_tick, false)) break;
+            tui->is_editing = !tui->is_editing;
+            if (tui->is_editing) select_pitch(tui);
+            break;
+        case 'v':
+            if (tui->is_editing && !tui->mixer_shown) paste_note(tui);
             break;
         case ' ':
-            tui->is_playing = !atomic_load_explicit(
-                &tui->audio_engine->posted_playing, memory_order_relaxed);
-            push_command(tui, tui->is_playing ? MM_CMD_PLAY : MM_CMD_PAUSE);
+            if (tui->is_editing && !tui->mixer_shown) punch(tui);
+            else if (!tui->is_editing)
+                seek(tui, tui->sequence, tui->edit_cursor_tick, !tui->is_playing);
             break;
-        case 's': case 'S':
-            tui->is_playing = false;
-            set_timeline_start(tui, 0);
-            push_command(tui, MM_CMD_STOP);
-            break;
+        case 's':
+            if (tui->is_editing) break;
+            /* Fall through. */
         case KEY_HOME:
-            set_timeline_start(tui, 0);
-            push_command(tui, MM_CMD_BACK_TO_BEGINNING);
+            if (seek(tui, tui->sequence, 0, key == KEY_HOME && tui->is_playing)) {
+                set_timeline_start(tui, 0);
+                if (tui->is_editing) select_pitch(tui);
+            }
+            break;
+        case '[':
+            if (tui->sequence > 0) select_sequence(tui, tui->sequence - 1);
+            break;
+        case ']':
+            if (tui->sequence + 1 < tui->project->n_sequences)
+                select_sequence(tui, tui->sequence + 1);
+            break;
+        case 'g':
+            tui->sequence_editing = true;
+            tui->sequence_input_length = 0;
+            tui->sequence_input[0] = 0;
+            break;
+        case 't':
+            tui->bpm_editing = true;
+            tui->bpm_input_length = 0;
+            tui->bpm_input[0] = 0;
+            break;
+        case 'w':
+            open_wave_dialog(tui);
+            break;
+        case 'm':
+            toggle_mixer(tui);
             break;
         case KEY_LEFT:
-            if (tui->mixer_shown && tui->bpm_focused) {
-                unsigned int bpm = atomic_load_explicit(&tui->audio_engine->tempo, memory_order_relaxed);
-                if (bpm > 20) bpm--;
-                atomic_store_explicit(&tui->audio_engine->tempo, bpm, memory_order_relaxed);
-            } else if (tui->mixer_shown) {
-                if (tui->selected_track_index > 0) tui->selected_track_index--;
-            } else set_timeline_start(tui, tui->logical_start_tick > bar
-                ? tui->logical_start_tick - bar : 0);
+            if (tui->mixer_shown) {
+                if (tui->selected_track_index > 0) select_track(tui, tui->selected_track_index - 1);
+            } else if (tui->is_editing) {
+                tui->edit_cursor_tick = tui->edit_cursor_tick > tui->ticks_per_col
+                    ? tui->edit_cursor_tick - tui->ticks_per_col : 0;
+            } else {
+                set_timeline_start(tui, tui->logical_start_tick > bar
+                    ? tui->logical_start_tick - bar : 0);
+            }
             break;
         case KEY_RIGHT:
-            if (tui->mixer_shown && tui->bpm_focused) {
-                unsigned int bpm = atomic_load_explicit(&tui->audio_engine->tempo, memory_order_relaxed);
-                if (bpm < 300) bpm++;
-                atomic_store_explicit(&tui->audio_engine->tempo, bpm, memory_order_relaxed);
-            } else if (tui->mixer_shown) {
+            if (tui->mixer_shown) {
                 if (tui->selected_track_index + 1 < tui->project->n_tracks)
-                    tui->selected_track_index++;
-            } else if (tui->logical_start_tick <= UINT64_MAX - bar)
+                    select_track(tui, tui->selected_track_index + 1);
+            } else if (tui->is_editing) {
+                uint64_t last = tui->project->sequence_arr[tui->sequence].length_ticks - 1;
+                if (tui->edit_cursor_tick < last)
+                    tui->edit_cursor_tick += last - tui->edit_cursor_tick < tui->ticks_per_col
+                        ? last - tui->edit_cursor_tick : tui->ticks_per_col;
+            } else if (tui->logical_start_tick <= UINT64_MAX - bar) {
                 set_timeline_start(tui, tui->logical_start_tick + bar);
+            }
             break;
         case KEY_UP:
-            if (tui->mixer_shown) {
-                double gain = atomic_load_explicit(
-                    &tui->audio_engine->tracks_arr[tui->selected_track_index].gain,
-                    memory_order_relaxed);
-                double db = gain_to_db(gain);
-                db = db < MIXER_MAX_GAIN_DB ? fmin(MIXER_MAX_GAIN_DB, db + 1.0) : db;
-                gain = db_to_gain(db);
-                atomic_store_explicit(
-                    &tui->audio_engine->tracks_arr[tui->selected_track_index].gain,
-                    gain, memory_order_relaxed);
-                tui->project->tracks_arr[tui->selected_track_index].gain = gain;
-            } else if (tui->logical_start_note < 127) tui->logical_start_note++;
-            break;
         case KEY_DOWN:
             if (tui->mixer_shown) {
-                double gain = atomic_load_explicit(
-                    &tui->audio_engine->tracks_arr[tui->selected_track_index].gain,
-                    memory_order_relaxed);
-                double db = gain_to_db(gain);
-                db = db > MIXER_MIN_GAIN_DB ? fmax(MIXER_MIN_GAIN_DB, db - 1.0) : db;
-                gain = db_to_gain(db);
-                atomic_store_explicit(
-                    &tui->audio_engine->tracks_arr[tui->selected_track_index].gain,
-                    gain, memory_order_relaxed);
-                tui->project->tracks_arr[tui->selected_track_index].gain = gain;
-            } else if (tui->logical_start_note > 0) tui->logical_start_note--;
+                _Atomic(double) *gain = &tui->audio_engine->tracks_arr[tui->selected_track_index].gain;
+                double previous = atomic_load_explicit(gain, memory_order_relaxed);
+                double db = gain_to_db(previous);
+                db += key == KEY_UP ? 1.0 : -1.0;
+                double value = db_to_gain(fmax(MIXER_MIN_GAIN_DB, fmin(MIXER_MAX_GAIN_DB, db)));
+                if (value != previous) tui->is_dirty = true;
+                atomic_store_explicit(gain, value, memory_order_relaxed);
+                tui->project->tracks_arr[tui->selected_track_index].gain = value;
+            } else if (tui->is_editing) {
+                if (key == KEY_UP && tui->edit_cursor_note < 127) tui->edit_cursor_note++;
+                if (key == KEY_DOWN && tui->edit_cursor_note > 0) tui->edit_cursor_note--;
+            } else {
+                if (key == KEY_UP && tui->logical_start_note < 127) tui->logical_start_note++;
+                if (key == KEY_DOWN && tui->logical_start_note > 0) tui->logical_start_note--;
+            }
             break;
         case '+':
             if (tui->ticks_per_col > 1) tui->ticks_per_col /= 2;
@@ -391,31 +704,28 @@ static void handle_input(MM_TUI *tui)
             if (tui->ticks_per_col <= UINT32_MAX / 2) tui->ticks_per_col *= 2;
             update_sizes(tui);
             break;
-        case 't': case 'T':
-            tui->modal_shown = !tui->modal_shown;
-            if (tui->modal_panel) {
-                if (tui->modal_shown) show_panel(tui->modal_panel);
-                else hide_panel(tui->modal_panel);
-            }
-            break;
-        case 'm': case 'M':
-            save_focused_pane(tui);
-            tui->mixer_shown = !tui->mixer_shown;
-            if (!tui->mixer_shown) {
-                load_focused_pane(tui);
-                update_sizes(tui);
-            }
-            tui->modal_shown = false;
-            if (tui->modal_panel) hide_panel(tui->modal_panel);
-            break;
-        case '\t':
-            if (tui->mixer_shown) tui->bpm_focused = !tui->bpm_focused;
-            break;
-        case KEY_RESIZE:
-            create_windows(tui);
-            break;
         default:
             break;
+    }
+
+follow_cursor:
+    if (tui->is_editing && !tui->mixer_shown) {
+        if (tui->logical_width_ticks != 0
+            && (tui->edit_cursor_tick < tui->logical_start_tick
+                || tui->edit_cursor_tick - tui->logical_start_tick
+                    >= tui->logical_width_ticks)) {
+            tui->logical_start_tick = tui->edit_cursor_tick
+                > tui->logical_width_ticks / 2
+                ? tui->edit_cursor_tick - tui->logical_width_ticks / 2 : 0;
+        }
+        if (tui->edit_cursor_note < tui->logical_start_note
+            || tui->edit_cursor_note >= tui->logical_start_note + tui->visible_notes) {
+            tui->logical_start_note = tui->edit_cursor_note > tui->visible_notes / 2
+                ? tui->edit_cursor_note - tui->visible_notes / 2 : 0;
+            if (tui->logical_start_note + tui->visible_notes > 128)
+                tui->logical_start_note = tui->visible_notes < 128
+                    ? 128 - tui->visible_notes : 0;
+        }
     }
 }
 
@@ -492,13 +802,13 @@ static void render_note_labels(MM_TUI *tui)
         if (note > 127) break;
         row = note_row(tui, note);
         if (row > 0) {
-            mvwprintw(tui->grid_derwin, row, 3, "%s", ALL_NOTES[note % 12]);
-            mvwprintw(tui->grid_derwin, row, 5, "%d", note / 12 - 1);
+            mvwprintw(tui->active_track_pane_win_ptr, row, 3, "%s", ALL_NOTES[note % 12]);
+            mvwprintw(tui->active_track_pane_win_ptr, row, 5, "%d", note / 12 - 1);
         }
     }
 }
 
-static void render_grid(MM_TUI *tui)
+static void render_grid(MM_TUI *tui, bool focused)
 {
     int grid_cols;
     int offset;
@@ -508,7 +818,7 @@ static void render_grid(MM_TUI *tui)
     uint64_t first_bar;
     uint64_t bar_tick;
 
-    grid_cols = getmaxx(tui->grid_derwin);
+    grid_cols = getmaxx(tui->active_track_pane_win_ptr);
     view_end = tui->logical_start_tick + tui->logical_width_ticks;
     for (offset = 0; offset < tui->visible_notes; offset++) {
         int note = tui->logical_start_note + offset;
@@ -520,25 +830,32 @@ static void render_grid(MM_TUI *tui)
                           + (uint64_t)(col - GRID_LEFT_LABELS_WIDTH)
                           * tui->ticks_per_col;
             if ((tick / tui->project->ppqn) % 2 == 0)
-                mvwaddch(tui->grid_derwin, row, col, '_');
+                mvwaddch(tui->active_track_pane_win_ptr, row, col, '_');
         }
     }
 
     first_bar = tui->logical_start_tick / bar_ticks * bar_ticks;
+
     if (first_bar < tui->logical_start_tick) first_bar += bar_ticks;
+    
     for (bar_tick = first_bar; bar_tick <= view_end; bar_tick += bar_ticks) {
         uint64_t bar_number = bar_tick / bar_ticks + 1;
         col = GRID_LEFT_LABELS_WIDTH
             + (int)((bar_tick - tui->logical_start_tick) / tui->ticks_per_col);
+
         if (col >= grid_cols - 1) break;
-        wattron(tui->grid_derwin, COLOR_PAIR(GREEN_ON_BLK));
+
+        wattron(tui->active_track_pane_win_ptr, COLOR_PAIR(GREEN_ON_BLK));
+
         for (offset = 0; offset < tui->visible_notes; offset++) {
             int row = note_row(tui, tui->logical_start_note + offset) - 1;
-            if (row > 0) mvwaddch(tui->grid_derwin, row, col, '\'');
+            if (row > 0) mvwaddch(tui->active_track_pane_win_ptr, row, col, '\'');
         }
-        if (col + 2 < grid_cols - 6)
-            mvwprintw(tui->grid_derwin, 1, col + 2, "BAR%" PRIu64, bar_number);
-        wattroff(tui->grid_derwin, COLOR_PAIR(GREEN_ON_BLK));
+        if (focused && col + 2 < grid_cols - 6)
+            mvwprintw(tui->active_track_pane_win_ptr, 1, col + 2, "BAR%" PRIu64, bar_number);
+
+        wattroff(tui->active_track_pane_win_ptr, COLOR_PAIR(GREEN_ON_BLK));
+
         if (UINT64_MAX - bar_tick < bar_ticks) break;
     }
 }
@@ -550,17 +867,22 @@ static void render_midi(MM_TUI *tui, const MM_SequenceTrack *track, bool focused
     uint64_t view_end;
     size_t clip_index;
 
-    getmaxyx(tui->grid_derwin, grid_rows, grid_cols);
+    getmaxyx(tui->active_track_pane_win_ptr, grid_rows, grid_cols);
     (void)grid_rows;
+
     view_end = tui->logical_start_tick + tui->logical_width_ticks;
+
     for (clip_index = 0; clip_index < track->n_clips; clip_index++) {
         const MM_Clip *clip = &track->clips[clip_index];
         uint64_t cycle_start = clip->start_tick;
+
         if (clip->loop && tui->logical_start_tick > cycle_start)
             cycle_start += ((tui->logical_start_tick - cycle_start)
                          / clip->source_duration_ticks) * clip->source_duration_ticks;
+
         while (cycle_start < clip->end_tick && cycle_start < view_end) {
             size_t event_index;
+            
             for (event_index = 0; event_index < clip->midi->track.n_events; event_index++) {
                 const MM_MidiEvent *event = &clip->midi->track.event_arr[event_index];
                 uint64_t start;
@@ -570,37 +892,54 @@ static void render_midi(MM_TUI *tui, const MM_SequenceTrack *track, bool focused
                 int start_col;
                 int end_col;
                 int col;
+            
                 if (event->status_code != MIDI_NOTE_ON || !event->next) continue;
+            
                 end_event_index = (size_t)(event->next - clip->midi->track.event_arr);
                 start = cycle_start + clip->project_event_ticks[event_index];
                 end = cycle_start + clip->project_event_ticks[end_event_index];
+            
                 if (start >= clip->end_tick || start >= view_end
-                    || end < tui->logical_start_tick) continue;
+                    || end <= tui->logical_start_tick || end <= start) continue;
+            
                 if (end > clip->end_tick) end = clip->end_tick;
+            
                 row = note_row(tui, event->note_number);
+            
                 if (row <= 0) continue;
+            
                 start_col = start <= tui->logical_start_tick
                     ? GRID_LEFT_LABELS_WIDTH
                     : GRID_LEFT_LABELS_WIDTH
                     + (int)((start - tui->logical_start_tick) / tui->ticks_per_col);
+            
                 end_col = end >= view_end ? grid_cols - 2
                     : GRID_LEFT_LABELS_WIDTH
-                    + (int)((end - tui->logical_start_tick) / tui->ticks_per_col);
+                    + (int)((end - 1 - tui->logical_start_tick) / tui->ticks_per_col);
+            
                 if (start_col >= grid_cols - 1 || end_col < GRID_LEFT_LABELS_WIDTH)
                     continue;
+            
                 if (end_col < start_col) end_col = start_col;
+            
                 attr_t onset_style = has_colors()
                     ? COLOR_PAIR(focused ? BLACK_ON_CYAN : GRAY_BLOCK) : A_REVERSE;
                 attr_t body_style = has_colors()
                     ? COLOR_PAIR(focused ? BLACK_ON_GREEN : GRAY_BLOCK) : A_REVERSE;
-                wattron(tui->grid_derwin, onset_style);
-                mvwaddch(tui->grid_derwin, row, start_col, ' ');
-                wattroff(tui->grid_derwin, onset_style);
-                wattron(tui->grid_derwin, body_style);
+            
+                if (focused && tui->punching && clip_index == tui->punch_note.clip
+                    && cycle_start == tui->punch_note.cycle && event_index == tui->punch_note.event)
+                    onset_style = body_style = has_colors() ? COLOR_PAIR(BLACK_ON_RED) : A_REVERSE | A_BOLD;
+                wattron(tui->active_track_pane_win_ptr, onset_style);
+                mvwaddch(tui->active_track_pane_win_ptr, row, start_col, ' ');
+                wattroff(tui->active_track_pane_win_ptr, onset_style);
+                wattron(tui->active_track_pane_win_ptr, body_style);
+
                 for (col = start_col + 1; col <= end_col && col < grid_cols - 1; col++)
-                    mvwaddch(tui->grid_derwin, row, col, ' ');
-                wattroff(tui->grid_derwin, body_style);
+                    mvwaddch(tui->active_track_pane_win_ptr, row, col, ' ');
+                wattroff(tui->active_track_pane_win_ptr, body_style);
             }
+
             if (!clip->loop
                 || clip->source_duration_ticks >= clip->end_tick - cycle_start)
                 break;
@@ -617,19 +956,44 @@ static void render_cursor(MM_TUI *tui)
     int col;
 
     if (tick < tui->logical_start_tick
-        || tick >= tui->logical_start_tick + tui->logical_width_ticks) return;
-    getmaxyx(tui->grid_derwin, grid_rows, grid_cols);
-    col = GRID_LEFT_LABELS_WIDTH
+        || tick >= tui->logical_start_tick + tui->logical_width_ticks) { return; }
+
+    getmaxyx(tui->active_track_pane_win_ptr, grid_rows, grid_cols);
+
+    col = GRID_LEFT_LABELS_WIDTH 
         + (int)((tick - tui->logical_start_tick) / tui->ticks_per_col);
+
     if (col < GRID_LEFT_LABELS_WIDTH || col >= grid_cols - 1) return;
+
+
     for (int row = 2; row < grid_rows - 1; row++) {
-        chtype underlying = mvwinch(tui->grid_derwin, row, col);
+
+        chtype underlying = mvwinch(tui->active_track_pane_win_ptr, row, col);
         int pair = PAIR_NUMBER(underlying);
+        if (pair == BLACK_ON_RED && tui->punching) {
+            mvwaddch(tui->active_track_pane_win_ptr, row, col,
+                     COLOR_PAIR(BLACK_ON_RED) | ACS_VLINE);
+            continue;
+        }
         int cursor_pair = pair == BLACK_ON_CYAN || pair == BLACK_ON_GREEN
             ? BLACK_ON_YELLOW_CURSOR : WHITE_ON_BLK;
-        mvwaddch(tui->grid_derwin, row, col,
-                 COLOR_PAIR(cursor_pair) | ' ');
+        
+        mvwaddch(tui->active_track_pane_win_ptr,
+            row,
+            col,
+            (has_colors() ? COLOR_PAIR(cursor_pair) : A_REVERSE) | ' ');
     }
+
+}
+
+static void render_pitch_guide(MM_TUI *tui)
+{
+    WINDOW *win = tui->active_track_pane_win_ptr;
+    int row = note_row(tui, tui->edit_cursor_note);
+    if (row <= 0) return;
+    chtype style = has_colors() ? COLOR_PAIR(WHITE_ON_BLK) : A_REVERSE;
+    mvwhline(win, row, GRID_LEFT_LABELS_WIDTH, style | ' ',
+             getmaxx(win) - GRID_LEFT_LABELS_WIDTH - 1);
 }
 
 static void render_transport_footer(MM_TUI *tui)
@@ -640,6 +1004,7 @@ static void render_transport_footer(MM_TUI *tui)
     uint64_t bar_number = tick / ticks_per_bar + 1;
     uint64_t beat_number = (tick % ticks_per_bar) / ticks_per_beat + 1;
     uint64_t beat_tick = tick % ticks_per_beat;
+    
     double elapsed = atomic_load_explicit(&tui->audio_engine->posted_audio_time,
                                           memory_order_relaxed);
     unsigned int minutes = (unsigned int)(elapsed / 60.0);
@@ -647,43 +1012,167 @@ static void render_transport_footer(MM_TUI *tui)
     unsigned int centiseconds = (unsigned int)(elapsed * 100.0) % 100;
     unsigned int bpm = atomic_load_explicit(&tui->audio_engine->tempo,
                                             memory_order_relaxed);
-    int bpm_col;
+    const char *mode = tui->punching ? "PUNCH" : tui->is_editing ? "EDIT" : "READ";
+    char indicator[32];
+    snprintf(indicator, sizeof(indicator), "%s%s", mode, tui->is_dirty ? " (dirty)" : "");
+    int indicator_col = tui->cols - 1 - (int)strlen(indicator);
+    int left_width = indicator_col - 2;
+    char status[256];
 
     attron(A_REVERSE);
     mvhline(tui->rows - 1, 0, ' ', tui->cols);
-    /* ncursesw decodes these UTF-8 symbols using the terminal locale. */
-    mvaddstr(tui->rows - 1, 1, MB_CUR_MAX > 1
-             ? (tui->is_playing ? "▶" : "■")
-             : (tui->is_playing ? ">" : "#"));
-    mvprintw(tui->rows - 1, 3, "%03" PRIu64 "|%02" PRIu64 "|%03" PRIu64
-             "    %02u:%02u.%02u", bar_number, beat_number, beat_tick,
-             minutes, seconds, centiseconds);
-    bpm_col = 30;
-    if (bpm_col < tui->cols - 1) {
-        if (tui->bpm_focused) attron(A_BOLD);
-        mvprintw(tui->rows - 1, bpm_col, "BPM %u", bpm);
-        if (tui->bpm_focused) attroff(A_BOLD);
-        if (tui->bpm_editing && bpm_col + 10 < tui->cols)
-            mvprintw(tui->rows - 1, bpm_col + 10, "Edit:%s", tui->bpm_input);
+    /* Reserve the right corner even while a numeric entry prompt is open. */
+    if (tui->bpm_editing) {
+        snprintf(status, sizeof(status), "Tempo 20-300: %s  Enter / Esc", tui->bpm_input);
+        mvaddnstr(tui->rows - 1, 1, status, left_width);
+    } else if (tui->sequence_editing) {
+        snprintf(status, sizeof(status), "Sequence 1-%zu: %s  Enter / Esc",
+                 tui->project->n_sequences, tui->sequence_input);
+        mvaddnstr(tui->rows - 1, 1, status, left_width);
+    } else {
+        /* ncursesw decodes these UTF-8 symbols using the terminal locale. */
+        mvaddstr(tui->rows - 1, 1, MB_CUR_MAX > 1
+                 ? (tui->is_playing ? "▶" : "■")
+                 : (tui->is_playing ? ">" : "#"));
+        snprintf(status, sizeof(status), "%03" PRIu64 "|%02" PRIu64 "|%03" PRIu64
+                 "  %02u:%02u.%02u  BPM %u", bar_number, beat_number, beat_tick,
+                 minutes, seconds, centiseconds, bpm);
+        mvaddnstr(tui->rows - 1, 3, status, left_width - 2);
     }
     attroff(A_REVERSE);
+
+    attr_t style = A_BOLD | A_REVERSE;
+    if (has_colors()) {
+        short color = tui->punching ? MODE_PUNCH : tui->is_editing ? MODE_EDIT : WHITE_ON_BLK;
+        style = A_BOLD | COLOR_PAIR(color);
+    }
+    attrset(style);
+    mvaddstr(tui->rows - 1, indicator_col, indicator);
+    attrset(A_NORMAL);
     wnoutrefresh(stdscr);
 }
 
-static void render_track_properties(MM_TUI *tui)
+typedef struct {
+    const char *keys;
+    const char *description;
+} MM_HelpEntry;
+
+static void resize_dialog(MM_TUI *tui, int width, int height)
 {
-    const MM_Track *track;
-    if (!tui->modal_shown) return;
-    track = &tui->project->tracks_arr[tui->selected_track_index];
-    werase(tui->modal_win);
-    box(tui->modal_win, 0, 0);
-    mvwprintw(tui->modal_win, 0, 2, " Track properties ");
-    mvwprintw(tui->modal_win, 2, 2, "number:   %zu", tui->selected_track_index + 1);
-    mvwprintw(tui->modal_win, 3, 2, "name:     %s", track->name);
-    mvwprintw(tui->modal_win, 4, 2, "waveform: %s",
-              track->config_file->wave_name ? track->config_file->wave_name
-                                            : mm_wave_to_str(track->wave));
-    mvwprintw(tui->modal_win, 5, 2, "gain:     %.2f", track->gain);
+    if (width > tui->cols - 4) width = tui->cols - 4;
+    if (height > tui->rows - 2) height = tui->rows - 2;
+    if (width == getmaxx(tui->modal_win) && height == getmaxy(tui->modal_win)) return;
+    if (wresize(tui->modal_win, height, width) == ERR) return;
+    move_panel(tui->modal_panel, (tui->rows - height) / 2, (tui->cols - width) / 2);
+}
+
+static void render_help(MM_TUI *tui)
+{
+    const MM_HelpEntry common[] = {
+        {"Space", tui->is_editing ? "Select or create note (PUNCH)" : "Play / pause from cursor"},
+        {"e", tui->is_editing ? "Return to READ" : "Enter EDIT"},
+        {"Arrows", tui->is_editing ? "Move cursor" : "Pan view"},
+        {"+ / -", "Zoom in / out"},
+        {"Tab / Shift+Tab", "Focus next / previous pane"},
+        {"1-4", "Load track into focused pane"},
+        {"[ / ]", "Previous / next sequence"},
+        {"g <number> Enter", "Go to sequence"},
+        {"m", "Open mixer"},
+        {"t", "Set tempo"},
+        {"w", "Configure track wave"},
+        {"Home", "Cursor to sequence start"},
+        {tui->is_editing ? "Esc" : "s", tui->is_editing ? "Return to READ" : "Stop at sequence start"},
+        {"q", "Quit"},
+        {"? / F1", "Show / close help"},
+        {"c", "Copy note under cursor"},
+        {"v", "Paste note at cursor"}
+    };
+    const MM_HelpEntry punch[] = {
+        {"c", "Copy selected note"},
+        {"Left / Right", "Move cursor within event"},
+        {"h / l", "Move event backward / forward"},
+        {"j / k", "Move event down / up a semitone"},
+        {"s then Left", "Trim before cursor"},
+        {"s then Right", "Trim after cursor"},
+        {"r then Left", "Resize: shorten by one grid step"},
+        {"r then Right", "Resize: extend by one grid step"},
+        {"Delete / Backspace", "Delete selected note; return to EDIT"},
+        {"q", "Quit"},
+        {"Esc", "Return to EDIT"},
+        {"? / F1", "Show / close help"}
+    };
+    const MM_HelpEntry mixer[] = {
+        {"Left / Right", "Select previous / next track"},
+        {"1-4", "Select track"},
+        {"Up / Down", "Adjust gain in dB"},
+        {"t", "Set tempo"},
+        {"w", "Configure selected track wave"},
+        {"m / Esc", "Close mixer"},
+        {"? / F1", "Show / close help"},
+        {"q", "Quit"}
+    };
+    const MM_HelpEntry *entries = common;
+    size_t count = sizeof(common) / sizeof(*common) - (tui->is_editing ? 0 : 2);
+    const char *mode = tui->is_editing ? "EDIT" : "READ";
+    if (tui->punching) {
+        entries = punch;
+        count = sizeof(punch) / sizeof(*punch);
+        mode = "PUNCH";
+    } else if (tui->mixer_shown) {
+        entries = mixer;
+        count = sizeof(mixer) / sizeof(*mixer);
+        mode = "Mixer";
+    }
+
+    resize_dialog(tui, 78, (int)count + 5);
+    WINDOW *w = tui->modal_win;
+    int width = getmaxx(w);
+    int height = getmaxy(w);
+    int key_width = 0;
+    for (size_t i = 0; i < count; i++) {
+        int length = (int)strlen(entries[i].keys);
+        if (length > key_width) key_width = length;
+    }
+    int divider = key_width + 3;
+    int description_col = divider + 2;
+    size_t visible = (size_t)(height - 5);
+    size_t max_scroll = count > visible ? count - visible : 0;
+    if (tui->help_scroll > max_scroll) tui->help_scroll = max_scroll;
+
+    werase(w);
+    box(w, 0, 0);
+    mvwprintw(w, 0, 2, " %s help ", mode);
+    mvwvline(w, 1, divider, ACS_VLINE, height - 3);
+    mvwhline(w, 2, 1, ACS_HLINE, width - 2);
+    mvwaddch(w, 2, divider, ACS_PLUS);
+    wattron(w, A_BOLD);
+    mvwaddstr(w, 1, 2, "Keys");
+    mvwaddstr(w, 1, description_col, "Description");
+    wattroff(w, A_BOLD);
+    for (size_t row = 0; row < visible && tui->help_scroll + row < count; row++) {
+        const MM_HelpEntry *entry = &entries[tui->help_scroll + row];
+        wattron(w, A_BOLD);
+        mvwaddnstr(w, 3 + (int)row, 2, entry->keys, key_width);
+        wattroff(w, A_BOLD);
+        mvwaddnstr(w, 3 + (int)row, description_col, entry->description,
+                  width - description_col - 2);
+    }
+    const char *footer = max_scroll ? "Up/Down: scroll  Esc: close" : "Esc: close";
+    mvwaddnstr(w, height - 2, 2, footer, width - 4);
+}
+
+static void render_dialog(MM_TUI *tui)
+{
+    if (!tui->dialog) return;
+    if (tui->dialog == MM_DIALOG_HELP) {
+        render_help(tui);
+        return;
+    }
+    resize_dialog(tui, 64, 14);
+    WINDOW *w = tui->modal_win;
+    werase(w);
+    box(w, 0, 0);
+    MM_WaveEditor_draw(tui->wave_draft, tui->project, w);
 }
 
 static void render_mixer(MM_TUI *tui)
@@ -695,7 +1184,7 @@ static void render_mixer(MM_TUI *tui)
     size_t i;
     int slot_top = TOP_BAR_HEIGHT + 1;
     int slot_bottom = tui->rows - 2;
-    mvaddnstr(TOP_BAR_HEIGHT, 0, "Mixer  Up/Down: gain dB  Left/Right: track  Tab: BPM  m: piano roll",
+    mvaddnstr(TOP_BAR_HEIGHT, 0, "Mixer  Up/Down: gain  Left/Right: track  t: tempo  m/Esc: close",
               tui->cols - 1);
     for (i = 0; i < MM_MAX_TRACKS; i++) {
         int left = (int)i * track_area_width / slot_count;
@@ -793,7 +1282,7 @@ int MM_TUI_render(MM_TUI *tui)
         refresh();
         return 0;
     }
-    if (!tui->grid_derwin || !tui->playback_derwin) return -1;
+    if (!tui->active_track_pane_win_ptr || !tui->playback_derwin) return -1;
 
     if (tui->start_screen) {
         int logo_height = (int)(sizeof(MINIMIDI_LOGO) / sizeof(MINIMIDI_LOGO[0]));
@@ -828,8 +1317,11 @@ int MM_TUI_render(MM_TUI *tui)
         return 0;
     }
 
-    tui->is_playing = atomic_load_explicit(&tui->audio_engine->posted_playing,
-                                           memory_order_relaxed);
+    if (tui->is_playing && tui->seek_serial == atomic_load(&tui->audio_engine->posted_seek)) {
+        tui->edit_cursor_tick = atomic_load(&tui->audio_engine->posted_sequence_tick);
+        tui->sequence = atomic_load(&tui->audio_engine->posted_sequence_index);
+        tui->is_playing = atomic_load(&tui->audio_engine->posted_playing);
+    }
     update_sizes(tui);
     sequence_index = active_sequence_index(tui);
     sequence = &tui->project->sequence_arr[sequence_index];
@@ -837,8 +1329,10 @@ int MM_TUI_render(MM_TUI *tui)
     render_info(tui, sequence);
     if (tui->mixer_shown) {
         render_mixer(tui);
+        render_dialog(tui);
         render_transport_footer(tui);
         wnoutrefresh(stdscr);
+        update_panels();
         doupdate();
         return 0;
     }
@@ -851,7 +1345,7 @@ int MM_TUI_render(MM_TUI *tui)
         char label[1024];
         uint64_t length_ticks = 0;
         const MM_SequenceTrack *track = &sequence->tracks[pane->track_index];
-        pane_view.grid_derwin = pane->window;
+        pane_view.active_track_pane_win_ptr = pane->window;
         pane_view.selected_track_index = pane->track_index;
         pane_view.logical_start_tick = pane->start_tick;
         pane_view.logical_start_note = pane->start_note;
@@ -860,17 +1354,21 @@ int MM_TUI_render(MM_TUI *tui)
         werase(pane->window);
         box(pane->window, '|', '=');
         render_note_labels(&pane_view);
-        render_grid(&pane_view);
+        render_grid(&pane_view, i == tui->focused_pane);
+
         if (i != tui->focused_pane) render_cursor(&pane_view);
+
         for (size_t clip = 0; clip < track->n_clips; clip++) {
             if (track->clips[clip].end_tick > length_ticks)
                 length_ticks = track->clips[clip].end_tick;
         }
+
         snprintf(label, sizeof(label), " %sTrack %zu / %zu | %s | Length: %g beats ",
                  i == tui->focused_pane ? "> " : "", pane->track_index + 1,
                  tui->project->n_tracks, tui->project->tracks_arr[pane->track_index].name,
                  (double)length_ticks / tui->project->ppqn);
         mvwaddnstr(pane->window, 0, 2, label, tui->cols - 4);
+
         if (i != tui->focused_pane) {
             attr_t style = has_colors() ? COLOR_PAIR(FAINT_GRAY) : 0;
             if (!has_colors() || COLORS < 256) style |= A_DIM;
@@ -878,13 +1376,14 @@ int MM_TUI_render(MM_TUI *tui)
                 mvwchgat(pane->window, row, 0, -1, style & A_ATTRIBUTES,
                          has_colors() ? FAINT_GRAY : 0, NULL);
         }
+        if (i == tui->focused_pane && tui->is_editing) render_pitch_guide(&pane_view);
         render_midi(&pane_view, track, i == tui->focused_pane);
         if (i == tui->focused_pane) render_cursor(&pane_view);
         wnoutrefresh(pane->window);
     }
     load_focused_pane(tui);
     update_sizes(tui);
-    render_track_properties(tui);
+    render_dialog(tui);
 
     render_transport_footer(tui);
     update_panels();
@@ -892,32 +1391,45 @@ int MM_TUI_render(MM_TUI *tui)
     return 0;
 }
 
-int MM_TUI_init(MM_TUI *tui, MM_Project *project,
-                MM_Ring_Buffer *cmd_queue, MM_AudioEngine *audio_engine)
+
+
+int MM_TUI_init( MM_TUI *tui,
+    MM_Project *project,
+    MM_Ring_Buffer *cmd_queue,
+    MM_AudioEngine *audio_engine )
 {
+    log_debug("%s", "MM_TUI_init() - entering");
     if (!tui || !project || !cmd_queue || !audio_engine || project->n_tracks == 0)
         return -1;
+    
     memset(tui, 0, sizeof(*tui));
+    
     tui->project = project;
     tui->cmd_queue = cmd_queue;
     tui->audio_engine = audio_engine;
     tui->ticks_per_col = project->ppqn / 4;
+    
     if (tui->ticks_per_col == 0) tui->ticks_per_col = 1;
+    
     tui->beats_in_bar = project->file->beat_per_bar;
     tui->fps = 30;
     tui->is_running = true;
     tui->start_screen = true;
+    // always start in read mode.
+    tui->is_editing = false;
 
     setlocale(LC_CTYPE, "");
+    
     if (!initscr()) return -1;
+    
     tui->curses_initialized = true;
+
     raw();
     noecho();
     keypad(stdscr, TRUE);
-    define_key("\033[1;5A", KEY_CTRL_UP);
-    define_key("\033[1;5B", KEY_CTRL_DOWN);
-    nodelay(stdscr, TRUE);
+    if (!getenv("ESCDELAY")) set_escdelay(DEFAULT_ESCAPE_DELAY_MS);
     curs_set(0);
+
     if (has_colors()) {
         start_color();
         use_default_colors();
@@ -935,13 +1447,17 @@ int MM_TUI_init(MM_TUI *tui, MM_Project *project,
         init_pair(SPLASH_WHITE, COLOR_WHITE, COLOR_BLACK);
         init_pair(FAINT_GRAY, COLORS >= 256 ? 244 : COLOR_WHITE, -1);
         init_pair(GRAY_BLOCK, COLOR_BLACK, COLORS >= 256 ? 244 : COLOR_WHITE);
+        init_pair(MODE_EDIT, COLOR_RED, COLOR_WHITE);
+        init_pair(MODE_PUNCH, COLOR_MAGENTA, COLOR_WHITE);
     }
+    log_debug("%s", "MM_TUI_init() - init ncurses");
+    
     if (create_windows(tui) != 0) {
         MM_TUI_destroy(tui);
         return -1;
     }
     snap_to_first_event(tui);
-    log_debug("%s", "TUI Init: done");
+    log_debug("%s", "MM_TUI_init(): done");
     return 0;
 }
 
@@ -950,19 +1466,40 @@ int MM_TUI_step(MM_TUI *tui)
     int rows;
     int cols;
     if (!tui || !tui->curses_initialized) return -1;
+    /* A key wakes us immediately. The timeout refreshes playback and the splash. */
+    wtimeout(stdscr, tui->start_screen && !tui->splash_frame ? 0 : (int)(1000 / tui->fps));
+    int key = getch();
     getmaxyx(stdscr, rows, cols);
     if (rows != tui->rows || cols != tui->cols) {
+        if (tui->punching) punch_key(tui, 27);
+        if (tui->dialog && tui->modal_panel) {
+            close_dialog(tui, false);
+            tui->dialog = MM_DIALOG_NONE;
+        }
         if (create_windows(tui) != 0) return -1;
     }
-    handle_input(tui);
-    if (MM_TUI_render(tui) != 0) return -1;
-    napms((int)(1000 / tui->fps));
-    return 0;
+    wtimeout(stdscr, 0);
+    size_t previous_focus = tui->focused_pane;
+    for (int count = 0; key != ERR; count++) {
+        if (key == '\r') key = '\n';
+        handle_input(tui, key);
+        if (!tui->is_running) return 0;
+        if (count + 1 == MAX_KEYS_PER_REDRAW || key == KEY_RESIZE) break;
+        key = getch();
+    }
+    if (tui->focused_pane != previous_focus && create_windows(tui) != 0) return -1;
+    return MM_TUI_render(tui);
 }
 
 int MM_TUI_destroy(MM_TUI *tui)
 {
     if (!tui) return -1;
+    for (size_t i = 0; i < MM_MAX_TRACKS; i++) {
+        if (tui->waves[i]) MM_WaveExpr_free(tui->waves[i]->root);
+        free(tui->waves[i]);
+    }
+    if (tui->wave_draft) MM_WaveExpr_free(tui->wave_draft->root);
+    free(tui->wave_draft);
     destroy_windows(tui);
     if (tui->curses_initialized) {
         endwin();

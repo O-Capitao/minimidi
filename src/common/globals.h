@@ -24,4 +24,6 @@ typedef unsigned char _Byte;
 
 #define TAB "   "
 
+#define MM_MAX_TRACKS 4
+
 #endif /* MM_GLOB_H */

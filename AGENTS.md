@@ -26,3 +26,6 @@ There is currently no automated test target or coverage requirement. Before subm
 ## Commit & Pull Request Guidelines
 
 Recent commits use brief, lower-case subjects such as `good clock` and `tui dev`. Prefer a clearer imperative subject describing one logical change, for example `fix sequence timing rollover`. Pull requests should summarize behavior changes, list build and manual-test results, link related issues, and include a terminal screenshot for visible TUI changes. Keep generated binaries, object files, and runtime logs out of commits.
+
+## Agent behavior
+Unless an explicit request is made, agents should not edit code. The goal is to use Agents as advisors not coders.

@@ -1,4 +1,11 @@
 {
+  "clangd.path": "/usr/bin/clangd",
+  "clangd.arguments": [
+    "--background-index"
+  ],
+  "editor.insertSpaces": true,
+  "editor.tabSize": 4,
+  "editor.detectIndentation": false,
   "C_Cpp_Runner.cCompilerPath": "gcc",
   "C_Cpp_Runner.cppCompilerPath": "g++",
   "C_Cpp_Runner.debuggerPath": "gdb",
