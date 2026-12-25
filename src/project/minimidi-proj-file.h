@@ -68,19 +68,26 @@ typedef struct MM_File_Sequence {
     size_t num_tracks;
 } MM_File_Sequence;
 
-typedef struct MM_File_Project {
+typedef struct MM_File_Song {
+    char *id; /* unique YAML mapping key; owned */
     char *name;
-    char *filepath;
     unsigned int tempo;
-    unsigned int sample_rate;
-    unsigned int ppqn;
     unsigned int beat_per_bar;
     MM_File_TrackConfig *track_configs;
     size_t num_track_configs;
-    MM_File_WaveShape *wave_shapes;
-    size_t num_wave_shapes;
     MM_File_Sequence *sequences;
     size_t num_sequences;
+} MM_File_Song;
+
+typedef struct MM_File_Project {
+    char *name;
+    char *filepath;
+    unsigned int sample_rate;
+    unsigned int ppqn;
+    MM_File_WaveShape *wave_shapes;
+    size_t num_wave_shapes;
+    MM_File_Song *songs;
+    size_t num_songs;
 } MM_File_Project;
 
 int MM_Proj_File_parse_time(const char *text, unsigned int beats_per_bar,

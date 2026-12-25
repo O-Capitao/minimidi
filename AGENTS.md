@@ -1,31 +1,95 @@
-# Repository Guidelines
+# Agent instructions
 
-## Project Structure & Module Organization
+## Authority and guardrails
 
-MiniMIDI is a small C application with its entry point at `src/main.c` and supporting source/header pairs under `src/`. Modules are grouped into `midi/` (MIDI parsing), `project/` (YAML loading and runtime state), `audio/` (synthesis and playback), `tui/` (terminal interface), and `common/` (logging, ring buffer, and shared definitions). Tests live in `tests/`. `main.c` wires together the project loader, audio engine, ring buffer, logger, and ncurses UI. Each subsystem uses matching source/header pairs: `minimidi.[ch]` parses MIDI data, `minimidi-proj-file.[ch]` handles YAML project files, `minimidi-proj.[ch]` builds runtime project state, `minimidi-audio.[ch]` provides synthesis and PortAudio playback, and `minimidi-tui.[ch]` implements the terminal interface. Shared definitions live in `globals.h` and `minimidi-transport.h`.
+Agents may edit project source, tests, fixtures, build files, and documentation
+as needed to complete the user's task. Read-only review requests remain
+read-only. Proceed with routine, reversible work without asking for permission.
 
-Sample `.MID` files and `test_proj.yaml` are manual test fixtures. `test_output.yaml` is example serialized output. `easylivin/midiinfo.py` is an optional MIDI inspection helper; it requires Python and `mido`.
+**Agents must not commit or push.** Do not run `git commit`, `git push`, create
+commits through APIs, or publish repository changes through another service.
+Leave all work in the working tree for the user to review and commit. Do not
+stage files unless the user specifically requests staging. A request to commit
+or push requires the user to explicitly revise this rule first.
 
-## Build, Test, and Development Commands
+Inspect `git status --short` before editing. Preserve existing user changes,
+untracked files, and unrelated work. Do not reset, discard, overwrite, or delete
+them. Avoid unrelated refactors and generated artifacts. Ask only when scope is
+materially ambiguous, an action is destructive, or the environment requires
+approval. Do not rewrite these guardrails without a user request.
 
-- `make compile` builds the `minimidi` executable with GCC. Install development headers for ncurses/panel, PortAudio, and libyaml first.
-- `./minimidi test_proj.yaml` launches the TUI against the sample project; run it in a terminal with working audio output.
-- `make clean` removes the executable and all object files generated from root and nested C sources.
-- `python3 easylivin/midiinfo.py bassline1.MID` prints decoded MIDI events for fixture inspection.
+## Repository map and reading order
 
-The Makefile enables debug symbols, `-Wall`, and `-pedantic`. Treat new warnings as defects.
+MiniMIDI is a C11 terminal MIDI arranger and mono synthesizer. Start with
+[README.md](README.md) and [docs/README.md](docs/README.md), then read relevant
+source and active change records. Module responsibilities:
 
-## Coding Style & Naming Conventions
+| Path | Responsibility |
+| --- | --- |
+| `src/main.c` | Startup, main loop, cleanup, subsystem lifetimes. |
+| `src/midi/` | Standard MIDI File parsing and note events. |
+| `src/project/` | YAML model, validation, runtime compilation, wave expressions. |
+| `src/audio/` | Synthesis, sequencer, PortAudio, offline rendering. |
+| `src/tui/` | ncurses UI, note edits, clipboard, wave editor. |
+| `src/common/` | Logging, SPSC queue, shared constants and transport commands. |
+| `tests/` | Generated-fixture parser/sequencer tests and atomic capability check. |
+| `docs/` | Current behavior, architecture, development, and working process. |
+| `changes/` | Active proposals, implementation tasks, and validation evidence. |
+| `changes/archive/` | Completed or abandoned change records. |
 
-Follow the existing C style: four-space indentation, braces on their own line for functions, and explicit fixed-width integer types where binary MIDI formats require them. Public types and functions use the `MM_` prefix (`MM_Project`, `MM_Project_init`); constants use uppercase snake case. Keep public declarations in the matching header, implementation details `static`, and ownership/freeing behavior apparent in API names. No automated formatter is configured, so preserve nearby formatting.
+## Working with changes
 
-## Testing Guidelines
+Use the lightweight Markdown workflow in [docs/change-workflow.md](docs/change-workflow.md).
+No OpenSpec installation, generator, or special command is required.
 
-There is currently no automated test target or coverage requirement. Before submitting, run `make clean && make compile`, then smoke-test relevant loading, playback, and TUI paths with `test_proj.yaml`. Add small MIDI/YAML fixtures for parser regressions and name them descriptively; do not replace existing fixtures without explaining why.
+1. Read relevant active records before starting. A proposal is context, not an
+   instruction to implement all of it. Follow the user's requested scope.
+2. For features, behavior changes, nontrivial fixes, or architectural refactors,
+   create or update one `changes/<verb>-<subject>.md` using
+   [changes/TEMPLATE.md](changes/TEMPLATE.md). Record the problem, scope,
+   requirements, observable acceptance criteria, plan, and validation strategy
+   before implementation. Small typo or mechanical fixes need no record.
+3. An explicit implementation request authorizes implementation within that
+   scope; no additional proposal approval is required. A planning-only request
+   ends at a proposal. Record unresolved questions and reasonable assumptions;
+   ask about choices that materially affect the requested outcome.
+4. Keep status, tasks, decisions, and actual validation results current as work
+   proceeds. Link affected docs, source, and tests. Do not claim unchecked work
+   is complete or describe proposed behavior as already available.
+5. Update `docs/` with delivered behavior before marking a change completed.
+   Report failed or skipped checks, risks, and remaining work honestly.
+6. Archive completed records as `changes/archive/YYYY-MM-DD-<slug>.md`, using
+   the completion date and preserving decisions and evidence. Archive abandoned
+   work with status `abandoned` and a reason. Repair links when moving records.
+   Archiving is a file move, never a Git commit or push.
 
-## Commit & Pull Request Guidelines
+Existing user-created records may use other names. Preserve them unless the
+task calls for reorganizing them. Never invent implementation history or create
+completed records for work that was not performed.
 
-Recent commits use brief, lower-case subjects such as `good clock` and `tui dev`. Prefer a clearer imperative subject describing one logical change, for example `fix sequence timing rollover`. Pull requests should summarize behavior changes, list build and manual-test results, link related issues, and include a terminal screenshot for visible TUI changes. Keep generated binaries, object files, and runtime logs out of commits.
+## Engineering conventions
 
-## Agent behavior
-Unless an explicit request is made, agents should not edit code. The goal is to use Agents as advisors not coders.
+Use four-space indentation and function braces on their own lines; preserve
+nearby style. Public application types/functions use `MM_`; constants use
+uppercase snake case. Keep declarations in matching headers and private helpers
+`static`. Use fixed-width integer types for MIDI binary values and document
+ownership where pointers borrow or transfer storage.
+
+Preserve the SPSC queue contract and callback ownership described in
+[docs/audio.md](docs/audio.md). No allocation, I/O, logging, UI calls, or blocking
+locks in the render path. Suspend the audio stream before structural edits to
+callback-visible data. Transport pause alone does not provide synchronization.
+
+## Validation and handoff
+
+Use [docs/development.md](docs/development.md) to select checks. For C/build
+changes, run `make clean && make compile` and `make test`; use `make sanitize`
+for memory/lifetime/parser changes and `make lockfree-check` for atomic changes.
+Treat new compiler warnings as defects. Test relevant TUI/audio paths manually
+when terminal and audio access are available; report unavailable checks.
+Documentation-only changes need link, command, and source-consistency checks,
+not an obligatory rebuild. Add meaningful regression tests for behavior fixes.
+
+Do not add binaries, objects, logs, or generated test output to the deliverable.
+Finish with a concise account of changed behavior/files, validation results,
+and material limitations. Leave committing and pushing to the user.

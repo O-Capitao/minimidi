@@ -69,6 +69,9 @@ int MM_AudioEngine_init_offline(MM_AudioEngine *engine, MM_Project *project,
                                 MM_Ring_Buffer *cmd_queue);
 void MM_AudioEngine_render(MM_AudioEngine *engine, float *output,
                            size_t frames);
+/* Main thread only. Stop the PortAudio stream before calling (pause is not enough).
+   Clears queued commands and starts the selected song paused at its beginning. */
+int MM_AudioEngine_select_song(MM_AudioEngine *engine, size_t index);
 int MM_AudioEngine_destroy(MM_AudioEngine *engine);
 
 #endif

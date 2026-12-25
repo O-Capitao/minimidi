@@ -437,6 +437,7 @@ static void close_dialog(MM_TUI *tui, bool apply)
             draft->table = table;
             tui->waves[tui->selected_track_index] = draft;
             tui->audio_engine->tracks_arr[tui->selected_track_index].synth.wavetable = &draft->table;
+            tui->project->tracks_arr[tui->selected_track_index].wavetable = &draft->table;
             if (old) MM_WaveExpr_free(old->root);
             free(old);
             tui->wave_draft = NULL;
@@ -497,6 +498,43 @@ static void select_sequence(MM_TUI *tui, size_t index)
     }
 }
 
+static void select_song(MM_TUI *tui)
+{
+    if (tui->song_selection == tui->project->active_song) {
+        close_dialog(tui, false);
+        return;
+    }
+    if (!suspend_audio(tui)) return;
+    if (MM_AudioEngine_select_song(tui->audio_engine, tui->song_selection) != 0) {
+        resume_audio(tui);
+        beep();
+        return;
+    }
+    close_dialog(tui, false);
+    tui->waves = tui->song_waves[tui->project->active_song];
+    tui->beats_in_bar = tui->project->song->file->beat_per_bar;
+    tui->is_playing = false;
+    tui->sequence = 0;
+    tui->seek_serial = 0;
+    tui->edit_cursor_tick = 0;
+    tui->edit_cursor_note = 69;
+    tui->logical_start_tick = 0;
+    tui->logical_start_note = 0;
+    tui->focused_pane = 0;
+    tui->selected_track_index = 0;
+    tui->mixer_shown = false;
+    tui->punching = tui->trim_pending = tui->resize_pending = false;
+    for (size_t i = 0; i < MM_MAX_TRACKS; i++) {
+        tui->panes[i].initialized = false;
+        tui->panes[i].track_index = 0;
+        tui->panes[i].start_tick = 0;
+        tui->panes[i].start_note = 0;
+    }
+    if (create_windows(tui) != 0) tui->is_running = false;
+    else snap_to_first_event(tui);
+    resume_audio(tui);
+}
+
 static void handle_input(MM_TUI *tui, int key)
 {
     uint64_t bar = (uint64_t)tui->project->ppqn * tui->beats_in_bar;
@@ -523,6 +561,12 @@ static void handle_input(MM_TUI *tui, int key)
             } else if (key == KEY_NPAGE) {
                 tui->help_scroll += (size_t)(getmaxy(tui->modal_win) - 5);
             }
+        } else if (tui->dialog == MM_DIALOG_SONG) {
+            if (key == 27) close_dialog(tui, false);
+            else if (key == KEY_UP && tui->song_selection) tui->song_selection--;
+            else if (key == KEY_DOWN && tui->song_selection + 1 < tui->project->n_songs)
+                tui->song_selection++;
+            else if (key == '\n' || key == KEY_ENTER) select_song(tui);
         } else {
             MM_WaveEditor *draft = tui->wave_draft;
             if (key == 27) {
@@ -635,6 +679,13 @@ static void handle_input(MM_TUI *tui, int key)
         case ']':
             if (tui->sequence + 1 < tui->project->n_sequences)
                 select_sequence(tui, tui->sequence + 1);
+            break;
+        case 'G':
+            if (!tui->is_editing) {
+                tui->song_selection = tui->project->active_song;
+                tui->dialog = MM_DIALOG_SONG;
+                show_panel(tui->modal_panel);
+            }
             break;
         case 'g':
             tui->sequence_editing = true;
@@ -778,7 +829,8 @@ static void render_info(MM_TUI *tui, const MM_Sequence *sequence)
     }
     attron(header_style);
     snprintf(fields[0][0], sizeof(fields[0][0]), "Project: %s", tui->project->file->name);
-    snprintf(fields[0][1], sizeof(fields[0][1]), "File: %s", tui->project->file->filepath);
+    snprintf(fields[0][1], sizeof(fields[0][1]), "Song: %s", tui->project->song->file->name);
+    snprintf(fields[0][2], sizeof(fields[0][2]), "File: %s", tui->project->file->filepath);
 
     snprintf(fields[1][0], sizeof(fields[1][0]), "Sequence: %s", sequence->name);
     snprintf(fields[1][1], sizeof(fields[1][1]), "Length: %g beats", sequence->length_beats);
@@ -1077,6 +1129,7 @@ static void render_help(MM_TUI *tui)
         {"1-4", "Load track into focused pane"},
         {"[ / ]", "Previous / next sequence"},
         {"g <number> Enter", "Go to sequence"},
+        {"G (READ)", "Select song"},
         {"m", "Open mixer"},
         {"t", "Set tempo"},
         {"w", "Configure track wave"},
@@ -1108,6 +1161,7 @@ static void render_help(MM_TUI *tui)
         {"t", "Set tempo"},
         {"w", "Configure selected track wave"},
         {"m / Esc", "Close mixer"},
+        {"G (READ)", "Select song"},
         {"? / F1", "Show / close help"},
         {"q", "Quit"}
     };
@@ -1161,11 +1215,41 @@ static void render_help(MM_TUI *tui)
     mvwaddnstr(w, height - 2, 2, footer, width - 4);
 }
 
+static void render_songs(MM_TUI *tui)
+{
+    size_t count = tui->project->n_songs;
+    int height = count > (size_t)(tui->rows - 7) ? tui->rows - 2 : (int)count + 5;
+    resize_dialog(tui, 72, height);
+    WINDOW *w = tui->modal_win;
+    int width = getmaxx(w);
+    height = getmaxy(w);
+    size_t visible = (size_t)(height - 5);
+    size_t start = tui->song_selection >= visible ? tui->song_selection - visible + 1 : 0;
+    werase(w);
+    box(w, 0, 0);
+    mvwprintw(w, 0, 2, " Songs (%zu/%zu) ", tui->song_selection + 1, count);
+    for (size_t row = 0; row < visible && start + row < count; row++) {
+        size_t index = start + row;
+        const MM_File_Song *song = tui->project->songs[index].file;
+        char label[512];
+        snprintf(label, sizeof(label), "%c %s (%s)",
+                 index == tui->project->active_song ? '*' : ' ', song->name, song->id);
+        if (index == tui->song_selection) wattron(w, A_REVERSE);
+        mvwaddnstr(w, 2 + (int)row, 2, label, width - 4);
+        if (index == tui->song_selection) wattroff(w, A_REVERSE);
+    }
+    mvwaddnstr(w, height - 2, 2, "Up/Down: select  Enter: open  Esc: cancel", width - 4);
+}
+
 static void render_dialog(MM_TUI *tui)
 {
     if (!tui->dialog) return;
     if (tui->dialog == MM_DIALOG_HELP) {
         render_help(tui);
+        return;
+    }
+    if (tui->dialog == MM_DIALOG_SONG) {
+        render_songs(tui);
         return;
     }
     resize_dialog(tui, 64, 14);
@@ -1411,7 +1495,7 @@ int MM_TUI_init( MM_TUI *tui,
     
     if (tui->ticks_per_col == 0) tui->ticks_per_col = 1;
     
-    tui->beats_in_bar = project->file->beat_per_bar;
+    tui->beats_in_bar = project->song->file->beat_per_bar;
     tui->fps = 30;
     tui->is_running = true;
     tui->start_screen = true;
@@ -1423,6 +1507,12 @@ int MM_TUI_init( MM_TUI *tui,
     if (!initscr()) return -1;
     
     tui->curses_initialized = true;
+    tui->song_waves = calloc(project->n_songs, sizeof(*tui->song_waves));
+    if (!tui->song_waves) {
+        MM_TUI_destroy(tui);
+        return -1;
+    }
+    tui->waves = tui->song_waves[project->active_song];
 
     raw();
     noecho();
@@ -1494,10 +1584,14 @@ int MM_TUI_step(MM_TUI *tui)
 int MM_TUI_destroy(MM_TUI *tui)
 {
     if (!tui) return -1;
-    for (size_t i = 0; i < MM_MAX_TRACKS; i++) {
-        if (tui->waves[i]) MM_WaveExpr_free(tui->waves[i]->root);
-        free(tui->waves[i]);
+    for (size_t song = 0; tui->song_waves && song < tui->project->n_songs; song++) {
+        for (size_t i = 0; i < MM_MAX_TRACKS; i++) {
+            MM_WaveEditor *wave = tui->song_waves[song][i];
+            if (wave) MM_WaveExpr_free(wave->root);
+            free(wave);
+        }
     }
+    free(tui->song_waves);
     if (tui->wave_draft) MM_WaveExpr_free(tui->wave_draft->root);
     free(tui->wave_draft);
     destroy_windows(tui);

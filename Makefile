@@ -19,6 +19,9 @@ DEPS = $(OBJS:.o=.d)
 OUTPUTFILE = minimidi
 TEST_OUTPUT = tests/test_suite
 TEST_SOURCES = tests/test_suite.c $(LIB_SOURCES)
+TUI_TEST_OUTPUT = tests/test_tui
+TUI_TEST_SOURCES = tests/test_tui.c $(LIB_SOURCES) src/tui/minimidi-tui.c \
+	src/tui/minimidi-edit.c src/tui/minimidi-wave.c
 LOCKFREE_CHECK = tests/lockfree-check
 HEADERS = $(wildcard src/*/*.h)
 
@@ -37,8 +40,12 @@ $(OUTPUTFILE): $(OBJS)
 $(TEST_OUTPUT): $(TEST_SOURCES) $(HEADERS)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ $(TEST_SOURCES) $(LDLIBS)
 
-test: $(TEST_OUTPUT)
+$(TUI_TEST_OUTPUT): $(TUI_TEST_SOURCES) $(HEADERS)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ $(TUI_TEST_SOURCES) $(LDLIBS)
+
+test: $(TEST_OUTPUT) $(TUI_TEST_OUTPUT)
 	./$(TEST_OUTPUT)
+	./$(TUI_TEST_OUTPUT)
 
 $(LOCKFREE_CHECK): tests/lockfree-check.c
 	$(CC) $(CFLAGS) -o $@ $<
@@ -48,11 +55,12 @@ lockfree-check: $(LOCKFREE_CHECK)
 
 sanitize:
 	$(MAKE) clean
-	$(MAKE) $(TEST_OUTPUT) CFLAGS="$(CFLAGS) -fsanitize=address,undefined -fno-omit-frame-pointer" \
+	$(MAKE) $(TEST_OUTPUT) $(TUI_TEST_OUTPUT) CFLAGS="$(CFLAGS) -fsanitize=address,undefined -fno-omit-frame-pointer" \
 		LDLIBS="$(LDLIBS) -fsanitize=address,undefined"
 	ASAN_OPTIONS=detect_leaks=0 ./$(TEST_OUTPUT)
+	ASAN_OPTIONS=detect_leaks=0 ./$(TUI_TEST_OUTPUT)
 
 clean:
 	rm -f $(OUTPUTFILE) $(OBJS) $(DEPS) \
 		$(wildcard *.o */*.o) $(wildcard *.d */*.d) \
-		tests/test_suite tests/test_refactor $(LOCKFREE_CHECK)
+		tests/test_suite tests/test_refactor $(TUI_TEST_OUTPUT) $(LOCKFREE_CHECK)

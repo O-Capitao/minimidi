@@ -301,18 +301,19 @@ int MM_AudioEngine_init_offline(MM_AudioEngine *engine, MM_Project *project,
     engine->project = project;
     engine->cmd_queue = cmd_queue;
     engine->n_tracks = project->n_tracks;
-    engine->tracks_arr = calloc(engine->n_tracks, sizeof(*engine->tracks_arr));
+    engine->tracks_arr = calloc(MM_MAX_TRACKS, sizeof(*engine->tracks_arr));
     if (!engine->tracks_arr) return -1;
-    for (i = 0; i < engine->n_tracks; i++) {
-        atomic_init(&engine->tracks_arr[i].gain, project->tracks_arr[i].gain);
+    for (i = 0; i < MM_MAX_TRACKS; i++) {
+        atomic_init(&engine->tracks_arr[i].gain, i < engine->n_tracks ? project->tracks_arr[i].gain : 0.0);
+        if (i >= engine->n_tracks) continue;
         engine->tracks_arr[i].synth.wave = project->tracks_arr[i].wave;
         engine->tracks_arr[i].synth.wavetable = project->tracks_arr[i].wavetable;
         engine->tracks_arr[i].synth.sample_rate = project->file->sample_rate;
     }
     atomic_init(&engine->posted_audio_time, 0.0);
     atomic_init(&engine->posted_output_peak, 0.0);
-    atomic_init(&engine->tempo, project->file->tempo);
-    engine->rendered_tempo = project->file->tempo;
+    atomic_init(&engine->tempo, project->song->tempo);
+    engine->rendered_tempo = project->song->tempo;
     atomic_init(&engine->posted_sequence_index, 0);
     atomic_init(&engine->posted_sequence_tick, 0);
     atomic_init(&engine->posted_playing, false);
@@ -323,6 +324,40 @@ int MM_AudioEngine_init_offline(MM_AudioEngine *engine, MM_Project *project,
         atomic_init(&engine->posted_active_notes[i], -1);
     }
 
+    engine_rewind(engine);
+    return 0;
+}
+
+int MM_AudioEngine_select_song(MM_AudioEngine *engine, size_t index)
+{
+    MM_AudioCommand discarded;
+    if (!engine || !engine->project || index >= engine->project->n_songs
+        || (engine->pa_st && Pa_IsStreamStopped(engine->pa_st) != 1)) return -1;
+    if (index == engine->project->active_song) return 0;
+    /* Both ends of the SPSC queue are quiescent while the stream is stopped. */
+    while (MM_Ring_Buffer__pop(engine->cmd_queue, &discarded)) {}
+    engine->project->song->tempo = atomic_load_explicit(&engine->tempo, memory_order_relaxed);
+    for (size_t i = 0; i < engine->n_tracks; i++)
+        engine->project->tracks_arr[i].gain = atomic_load_explicit(&engine->tracks_arr[i].gain,
+                                                                  memory_order_relaxed);
+    MM_Project_select_song(engine->project, index);
+    engine->n_tracks = engine->project->n_tracks;
+    for (size_t i = 0; i < MM_MAX_TRACKS; i++) {
+        MM_AudioTrack *track = &engine->tracks_arr[i];
+        audio_track_reset(track, NULL);
+        atomic_store_explicit(&track->gain, i < engine->n_tracks
+            ? engine->project->tracks_arr[i].gain : 0.0, memory_order_relaxed);
+        track->synth.wave = i < engine->n_tracks ? engine->project->tracks_arr[i].wave : MM_WAVE_SQUARE;
+        track->synth.wavetable = i < engine->n_tracks ? engine->project->tracks_arr[i].wavetable : NULL;
+        track->synth.sample_rate = engine->project->file->sample_rate;
+        atomic_store_explicit(&engine->posted_active_notes[i], -1, memory_order_relaxed);
+    }
+    engine->playing = false;
+    engine->rendered_tempo = engine->project->song->tempo;
+    atomic_store_explicit(&engine->tempo, engine->rendered_tempo, memory_order_relaxed);
+    atomic_store_explicit(&engine->posted_playing, false, memory_order_relaxed);
+    atomic_store_explicit(&engine->posted_output_peak, 0.0, memory_order_relaxed);
+    atomic_store_explicit(&engine->posted_seek, 0, memory_order_release);
     engine_rewind(engine);
     return 0;
 }
