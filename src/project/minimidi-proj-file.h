@@ -28,6 +28,30 @@ typedef struct MM_File_WaveShape {
     MM_WaveExpr *expression;
 } MM_File_WaveShape;
 
+typedef enum { MM_FADE_LINEAR, MM_FADE_LOG, MM_FADE_EXP } MM_FadeCurve;
+
+typedef struct MM_File_Sample {
+    char *name;
+    char *sample_path;          /* YAML spelling; owned */
+    char *resolved_sample_path; /* relative to YAML; owned */
+    double semitones_shift;
+    double trim_start_ms, trim_end_ms, fade_in_ms, fade_out_ms;
+    MM_FadeCurve fade_curve;
+} MM_File_Sample;
+
+typedef struct MM_File_SampleMap {
+    uint8_t note;
+    char *sample_name;
+    char keybind; /* one printable ASCII character */
+    double gain;
+} MM_File_SampleMap;
+
+typedef struct MM_File_Sampler {
+    char *name;
+    MM_File_SampleMap *pads;
+    size_t n_pads;
+} MM_File_Sampler;
+
 const char *mm_wave_to_str(MM_WaveType type);
 bool mm_wave_from_str(const char *text, MM_WaveType *type);
 
@@ -86,6 +110,10 @@ typedef struct MM_File_Project {
     unsigned int ppqn;
     MM_File_WaveShape *wave_shapes;
     size_t num_wave_shapes;
+    MM_File_Sample *samples;
+    size_t num_samples;
+    MM_File_Sampler *samplers;
+    size_t num_samplers;
     MM_File_Song *songs;
     size_t num_songs;
 } MM_File_Project;

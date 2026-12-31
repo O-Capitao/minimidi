@@ -1,0 +1,2061 @@
+# Black Velvet ROM: original gothic chiptunes for MiniMIDI TUI rehearsal.
+# Launch: ./minimidi gothic_test.yaml
+# Regenerate: python3 gothic_test/compose.py (stdlib only).
+# 01: 132 BPM E-minor post-punk motor; 02: 108 BPM D-Phrygian industrial march.
+# 03: 138 BPM C-sharp harmonic-minor waltz, three beats per bar.
+# Three mono synths and one sixteen-pad sampler per song; all repeats finite.
+# The four original sample recordings supply all sixteen processed pad variants.
+# MPC keys: k kick, s snare, h closed hat, o open hat; 1-0/z/x variants.
+# Static wave expressions only; no runtime reverb, delay, chorus, or envelopes.
+# See docs/gothic-test.md for song forms, resources, and hands-on checks.
+name: "Black Velvet ROM - Three Original Gothic Test Songs"
+sample_rate: 44100
+ppqn: 960
+samples:
+  KICK:
+    sample: "samples/KICK 02 1.WAV"
+    semitones_shift: -2
+    trim_start_ms: 0
+    trim_end_ms: 360
+    fade_in_ms: 0.15
+    fade_out_ms: 24
+    fade_curve: "EXP"
+  SNARE:
+    sample: "samples/SNARE 09.WAV"
+    semitones_shift: -3
+    trim_start_ms: 0
+    trim_end_ms: 0
+    fade_in_ms: 0.15
+    fade_out_ms: 18
+    fade_curve: "LINEAR"
+  CH:
+    sample: "samples/CLOSEDHH 05 2.WAV"
+    semitones_shift: -2
+    trim_start_ms: 0
+    trim_end_ms: 0
+    fade_in_ms: 0.1
+    fade_out_ms: 7
+    fade_curve: "LOG"
+  OH:
+    sample: "samples/OPENHH 05.WAV"
+    semitones_shift: -4
+    trim_start_ms: 0
+    trim_end_ms: 0
+    fade_in_ms: 0.2
+    fade_out_ms: 50
+    fade_curve: "EXP"
+  KICK_PUNCH:
+    sample: "samples/KICK 02 1.WAV"
+    semitones_shift: 1
+    trim_start_ms: 0
+    trim_end_ms: 730
+    fade_in_ms: 0.1
+    fade_out_ms: 22
+    fade_curve: "LINEAR"
+  SNARE_GHOST:
+    sample: "samples/SNARE 09.WAV"
+    semitones_shift: -5
+    trim_start_ms: 0
+    trim_end_ms: 40
+    fade_in_ms: 0.3
+    fade_out_ms: 24
+    fade_curve: "LOG"
+  CH_DUST:
+    sample: "samples/CLOSEDHH 05 2.WAV"
+    semitones_shift: -5
+    trim_start_ms: 0
+    trim_end_ms: 4
+    fade_in_ms: 0.8
+    fade_out_ms: 12
+    fade_curve: "EXP"
+  OH_CUT:
+    sample: "samples/OPENHH 05.WAV"
+    semitones_shift: 2
+    trim_start_ms: 0
+    trim_end_ms: 120
+    fade_in_ms: 0.1
+    fade_out_ms: 22
+    fade_curve: "LINEAR"
+  KICK_SUB:
+    sample: "samples/KICK 02 1.WAV"
+    semitones_shift: -7
+    trim_start_ms: 0
+    trim_end_ms: 420
+    fade_in_ms: 0.4
+    fade_out_ms: 45
+    fade_curve: "LOG"
+  SNARE_METAL:
+    sample: "samples/SNARE 09.WAV"
+    semitones_shift: 7
+    trim_start_ms: 0
+    trim_end_ms: 15
+    fade_in_ms: 0.1
+    fade_out_ms: 20
+    fade_curve: "EXP"
+  CH_TICK:
+    sample: "samples/CLOSEDHH 05 2.WAV"
+    semitones_shift: 5
+    trim_start_ms: 0
+    trim_end_ms: 4
+    fade_in_ms: 0.1
+    fade_out_ms: 5
+    fade_curve: "LINEAR"
+  OH_LOW:
+    sample: "samples/OPENHH 05.WAV"
+    semitones_shift: -8
+    trim_start_ms: 0
+    trim_end_ms: 10
+    fade_in_ms: 0.8
+    fade_out_ms: 70
+    fade_curve: "LOG"
+  FLOOR_TOM:
+    sample: "samples/KICK 02 1.WAV"
+    semitones_shift: 5
+    trim_start_ms: 0
+    trim_end_ms: 600
+    fade_in_ms: 0.2
+    fade_out_ms: 35
+    fade_curve: "EXP"
+  SNARE_TAIL:
+    sample: "samples/SNARE 09.WAV"
+    semitones_shift: -7
+    trim_start_ms: 18
+    trim_end_ms: 0
+    fade_in_ms: 5
+    fade_out_ms: 45
+    fade_curve: "LINEAR"
+  CH_CLICK:
+    sample: "samples/CLOSEDHH 05 2.WAV"
+    semitones_shift: 10
+    trim_start_ms: 2
+    trim_end_ms: 18
+    fade_in_ms: 0.1
+    fade_out_ms: 4
+    fade_curve: "LOG"
+  OH_WASH:
+    sample: "samples/OPENHH 05.WAV"
+    semitones_shift: -12
+    trim_start_ms: 8
+    trim_end_ms: 0
+    fade_in_ms: 18
+    fade_out_ms: 120
+    fade_curve: "EXP"
+generators:
+  VELVET_BASS:
+    sum:
+      crypt_foundation: {"type": "SIN", "amplitude": 0.39, "freq_multiplier": 1, "phase": 0}
+      bowed_wire: {"type": "TRIANGLE", "amplitude": 0.25, "freq_multiplier": 1, "phase": 0, "tilt": -0.42}
+      cold_pick:
+        multiply:
+          opposite_pulses:
+            sum:
+              forward: {"type": "SQUARE", "amplitude": 0.1, "freq_multiplier": 1, "phase": 0, "split": 0.28, "lean": 0.055}
+              inverted: {"type": "SQUARE", "amplitude": -0.1, "freq_multiplier": 1, "phase": 180, "split": 0.28, "lean": 0.055}
+          notched_mid:
+            sum:
+              second: {"type": "SIN", "amplitude": 0.8, "freq_multiplier": 2, "phase": 90}
+              fourth: {"type": "SIN", "amplitude": 0.16, "freq_multiplier": 4, "phase": 90}
+      rust:
+        multiply:
+          third: {"type": "SIN", "amplitude": 0.07, "freq_multiplier": 3, "phase": 0}
+          shadow:
+            sum:
+              low: {"type": "SIN", "amplitude": 0.72, "freq_multiplier": 2, "phase": 90}
+              high:
+                multiply:
+                  a: {"type": "SIN", "amplitude": 0.18, "freq_multiplier": 4, "phase": 90}
+                  b: {"type": "SIN", "amplitude": 0.7, "freq_multiplier": 2, "phase": 90}
+  VELVET_REED:
+    sum:
+      velvet_reed: {"type": "TRIANGLE", "amplitude": 0.4, "freq_multiplier": 1, "phase": 0, "tilt": -0.5}
+      candle_flame: {"type": "SIN", "amplitude": 0.13, "freq_multiplier": 1, "phase": 0}
+      frost:
+        multiply:
+          pulse_pair:
+            sum:
+              edge: {"type": "SQUARE", "amplitude": 0.105, "freq_multiplier": 1, "phase": 0, "split": 0.19, "lean": 0.04}
+              reflection: {"type": "SQUARE", "amplitude": -0.105, "freq_multiplier": 1, "phase": 180, "split": 0.19, "lean": 0.04}
+          comb:
+            sum:
+              second: {"type": "SIN", "amplitude": 0.74, "freq_multiplier": 2, "phase": 90}
+              sixth: {"type": "SIN", "amplitude": 0.14, "freq_multiplier": 6, "phase": 90}
+      distant_bell:
+        multiply:
+          third: {"type": "SIN", "amplitude": 0.08, "freq_multiplier": 3, "phase": 0}
+          even_partials:
+            sum:
+              body: {"type": "SIN", "amplitude": 0.8, "freq_multiplier": 2, "phase": 90}
+              brittle:
+                multiply:
+                  a: {"type": "SIN", "amplitude": 0.12, "freq_multiplier": 4, "phase": 90}
+                  b: {"type": "SIN", "amplitude": 0.65, "freq_multiplier": 6, "phase": 90}
+      breath: {"type": "SIN", "amplitude": 0.018, "freq_multiplier": 5, "phase": 0}
+  VELVET_ORGAN:
+    sum:
+      eight_foot: {"type": "SIN", "amplitude": 0.32, "freq_multiplier": 1, "phase": 0}
+      four_foot: {"type": "SIN", "amplitude": 0.12, "freq_multiplier": 2, "phase": 0}
+      mutation: {"type": "SIN", "amplitude": 0.07, "freq_multiplier": 3, "phase": 0}
+      two_foot: {"type": "SIN", "amplitude": 0.055, "freq_multiplier": 4, "phase": 0}
+      dark_triangle: {"type": "TRIANGLE", "amplitude": 0.14, "freq_multiplier": 1, "phase": 0, "tilt": 0.35}
+      iron_overtones:
+        multiply:
+          carrier: {"type": "SIN", "amplitude": 0.1, "freq_multiplier": 1, "phase": 0}
+          lattice:
+            sum:
+              second: {"type": "SIN", "amplitude": 0.75, "freq_multiplier": 2, "phase": 90}
+              fourth: {"type": "SIN", "amplitude": 0.2, "freq_multiplier": 4, "phase": 90}
+              nested:
+                multiply:
+                  a: {"type": "SIN", "amplitude": 0.14, "freq_multiplier": 6, "phase": 90}
+                  b:
+                    sum:
+                      c: {"type": "SIN", "amplitude": 0.7, "freq_multiplier": 2, "phase": 90}
+                      d: {"type": "SIN", "amplitude": 0.15, "freq_multiplier": 4, "phase": 90}
+  VELVET_KIT:
+    type: "SAMPLER"
+    sample_map:
+      - note: "C2"
+        sample: "KICK"
+        mpc_mode_keybind: "k"
+        gain: 0.79
+      - note: "D2"
+        sample: "SNARE"
+        mpc_mode_keybind: "s"
+        gain: 0.62
+      - note: "F#2"
+        sample: "CH"
+        mpc_mode_keybind: "h"
+        gain: 0.22
+      - note: "Bb2"
+        sample: "OH"
+        mpc_mode_keybind: "o"
+        gain: 0.24
+      - note: "B1"
+        sample: "KICK_PUNCH"
+        mpc_mode_keybind: "1"
+        gain: 0.64
+      - note: "E2"
+        sample: "SNARE_GHOST"
+        mpc_mode_keybind: "2"
+        gain: 0.16
+      - note: "Ab2"
+        sample: "CH_DUST"
+        mpc_mode_keybind: "3"
+        gain: 0.13
+      - note: "C#3"
+        sample: "OH_CUT"
+        mpc_mode_keybind: "4"
+        gain: 0.18
+      - note: "A1"
+        sample: "KICK_SUB"
+        mpc_mode_keybind: "5"
+        gain: 0.62
+      - note: "Eb2"
+        sample: "SNARE_METAL"
+        mpc_mode_keybind: "6"
+        gain: 0.29
+      - note: "A2"
+        sample: "CH_TICK"
+        mpc_mode_keybind: "7"
+        gain: 0.12
+      - note: "Eb3"
+        sample: "OH_LOW"
+        mpc_mode_keybind: "8"
+        gain: 0.18
+      - note: "F2"
+        sample: "FLOOR_TOM"
+        mpc_mode_keybind: "9"
+        gain: 0.48
+      - note: "G2"
+        sample: "SNARE_TAIL"
+        mpc_mode_keybind: "0"
+        gain: 0.22
+      - note: "B2"
+        sample: "CH_CLICK"
+        mpc_mode_keybind: "z"
+        gain: 0.1
+      - note: "F3"
+        sample: "OH_WASH"
+        mpc_mode_keybind: "x"
+        gain: 0.15
+  GLASS_BASS:
+    sum:
+      crypt_foundation: {"type": "SIN", "amplitude": 0.39, "freq_multiplier": 1, "phase": 0}
+      bowed_wire: {"type": "TRIANGLE", "amplitude": 0.25, "freq_multiplier": 1, "phase": 0, "tilt": 0.32}
+      cold_pick:
+        multiply:
+          opposite_pulses:
+            sum:
+              forward: {"type": "SQUARE", "amplitude": 0.1, "freq_multiplier": 1, "phase": 0, "split": 0.28, "lean": 0.055}
+              inverted: {"type": "SQUARE", "amplitude": -0.1, "freq_multiplier": 1, "phase": 180, "split": 0.28, "lean": 0.055}
+          notched_mid:
+            sum:
+              second: {"type": "SIN", "amplitude": 0.8, "freq_multiplier": 2, "phase": 90}
+              fourth: {"type": "SIN", "amplitude": 0.16, "freq_multiplier": 4, "phase": 90}
+      rust:
+        multiply:
+          third: {"type": "SIN", "amplitude": 0.11, "freq_multiplier": 3, "phase": 0}
+          shadow:
+            sum:
+              low: {"type": "SIN", "amplitude": 0.72, "freq_multiplier": 2, "phase": 90}
+              high:
+                multiply:
+                  a: {"type": "SIN", "amplitude": 0.18, "freq_multiplier": 4, "phase": 90}
+                  b: {"type": "SIN", "amplitude": 0.7, "freq_multiplier": 2, "phase": 90}
+  GLASS_REED:
+    sum:
+      velvet_reed: {"type": "TRIANGLE", "amplitude": 0.31, "freq_multiplier": 1, "phase": 0, "tilt": 0.55}
+      candle_flame: {"type": "SIN", "amplitude": 0.13, "freq_multiplier": 1, "phase": 0}
+      frost:
+        multiply:
+          pulse_pair:
+            sum:
+              edge: {"type": "SQUARE", "amplitude": 0.105, "freq_multiplier": 1, "phase": 0, "split": 0.19, "lean": 0.04}
+              reflection: {"type": "SQUARE", "amplitude": -0.105, "freq_multiplier": 1, "phase": 180, "split": 0.19, "lean": 0.04}
+          comb:
+            sum:
+              second: {"type": "SIN", "amplitude": 0.74, "freq_multiplier": 2, "phase": 90}
+              sixth: {"type": "SIN", "amplitude": 0.14, "freq_multiplier": 6, "phase": 90}
+      distant_bell:
+        multiply:
+          third: {"type": "SIN", "amplitude": 0.14, "freq_multiplier": 3, "phase": 0}
+          even_partials:
+            sum:
+              body: {"type": "SIN", "amplitude": 0.8, "freq_multiplier": 2, "phase": 90}
+              brittle:
+                multiply:
+                  a: {"type": "SIN", "amplitude": 0.12, "freq_multiplier": 4, "phase": 90}
+                  b: {"type": "SIN", "amplitude": 0.65, "freq_multiplier": 6, "phase": 90}
+      breath: {"type": "SIN", "amplitude": 0.018, "freq_multiplier": 9, "phase": 0}
+  GLASS_ORGAN:
+    sum:
+      eight_foot: {"type": "SIN", "amplitude": 0.32, "freq_multiplier": 1, "phase": 0}
+      four_foot: {"type": "SIN", "amplitude": 0.07, "freq_multiplier": 2, "phase": 0}
+      mutation: {"type": "SIN", "amplitude": 0.07, "freq_multiplier": 3, "phase": 0}
+      two_foot: {"type": "SIN", "amplitude": 0.055, "freq_multiplier": 4, "phase": 0}
+      dark_triangle: {"type": "TRIANGLE", "amplitude": 0.14, "freq_multiplier": 1, "phase": 0, "tilt": -0.2}
+      iron_overtones:
+        multiply:
+          carrier: {"type": "SIN", "amplitude": 0.1, "freq_multiplier": 1, "phase": 0}
+          lattice:
+            sum:
+              second: {"type": "SIN", "amplitude": 0.75, "freq_multiplier": 2, "phase": 90}
+              fourth: {"type": "SIN", "amplitude": 0.2, "freq_multiplier": 4, "phase": 90}
+              nested:
+                multiply:
+                  a: {"type": "SIN", "amplitude": 0.14, "freq_multiplier": 6, "phase": 90}
+                  b:
+                    sum:
+                      c: {"type": "SIN", "amplitude": 0.7, "freq_multiplier": 2, "phase": 90}
+                      d: {"type": "SIN", "amplitude": 0.15, "freq_multiplier": 4, "phase": 90}
+  GLASS_KIT:
+    type: "SAMPLER"
+    sample_map:
+      - note: "C2"
+        sample: "KICK"
+        mpc_mode_keybind: "k"
+        gain: 0.853
+      - note: "D2"
+        sample: "SNARE"
+        mpc_mode_keybind: "s"
+        gain: 0.62
+      - note: "F#2"
+        sample: "CH"
+        mpc_mode_keybind: "h"
+        gain: 0.22
+      - note: "Bb2"
+        sample: "OH"
+        mpc_mode_keybind: "o"
+        gain: 0.24
+      - note: "B1"
+        sample: "KICK_PUNCH"
+        mpc_mode_keybind: "1"
+        gain: 0.64
+      - note: "E2"
+        sample: "SNARE_GHOST"
+        mpc_mode_keybind: "2"
+        gain: 0.16
+      - note: "Ab2"
+        sample: "CH_DUST"
+        mpc_mode_keybind: "3"
+        gain: 0.13
+      - note: "C#3"
+        sample: "OH_CUT"
+        mpc_mode_keybind: "4"
+        gain: 0.18
+      - note: "A1"
+        sample: "KICK_SUB"
+        mpc_mode_keybind: "5"
+        gain: 0.67
+      - note: "Eb2"
+        sample: "SNARE_METAL"
+        mpc_mode_keybind: "6"
+        gain: 0.29
+      - note: "A2"
+        sample: "CH_TICK"
+        mpc_mode_keybind: "7"
+        gain: 0.12
+      - note: "Eb3"
+        sample: "OH_LOW"
+        mpc_mode_keybind: "8"
+        gain: 0.18
+      - note: "F2"
+        sample: "FLOOR_TOM"
+        mpc_mode_keybind: "9"
+        gain: 0.518
+      - note: "G2"
+        sample: "SNARE_TAIL"
+        mpc_mode_keybind: "0"
+        gain: 0.22
+      - note: "B2"
+        sample: "CH_CLICK"
+        mpc_mode_keybind: "z"
+        gain: 0.1
+      - note: "F3"
+        sample: "OH_WASH"
+        mpc_mode_keybind: "x"
+        gain: 0.15
+  CATHEDRAL_BASS:
+    sum:
+      crypt_foundation: {"type": "SIN", "amplitude": 0.39, "freq_multiplier": 1, "phase": 0}
+      bowed_wire: {"type": "TRIANGLE", "amplitude": 0.25, "freq_multiplier": 1, "phase": 0, "tilt": -0.65}
+      cold_pick:
+        multiply:
+          opposite_pulses:
+            sum:
+              forward: {"type": "SQUARE", "amplitude": 0.1, "freq_multiplier": 1, "phase": 0, "split": 0.28, "lean": 0.055}
+              inverted: {"type": "SQUARE", "amplitude": -0.1, "freq_multiplier": 1, "phase": 180, "split": 0.28, "lean": 0.055}
+          notched_mid:
+            sum:
+              second: {"type": "SIN", "amplitude": 0.8, "freq_multiplier": 2, "phase": 90}
+              fourth: {"type": "SIN", "amplitude": 0.16, "freq_multiplier": 4, "phase": 90}
+      rust:
+        multiply:
+          third: {"type": "SIN", "amplitude": 0.045, "freq_multiplier": 3, "phase": 0}
+          shadow:
+            sum:
+              low: {"type": "SIN", "amplitude": 0.72, "freq_multiplier": 2, "phase": 90}
+              high:
+                multiply:
+                  a: {"type": "SIN", "amplitude": 0.18, "freq_multiplier": 4, "phase": 90}
+                  b: {"type": "SIN", "amplitude": 0.7, "freq_multiplier": 2, "phase": 90}
+  CATHEDRAL_REED:
+    sum:
+      velvet_reed: {"type": "TRIANGLE", "amplitude": 0.35, "freq_multiplier": 1, "phase": 0, "tilt": -0.28}
+      candle_flame: {"type": "SIN", "amplitude": 0.13, "freq_multiplier": 1, "phase": 0}
+      frost:
+        multiply:
+          pulse_pair:
+            sum:
+              edge: {"type": "SQUARE", "amplitude": 0.105, "freq_multiplier": 1, "phase": 0, "split": 0.19, "lean": 0.04}
+              reflection: {"type": "SQUARE", "amplitude": -0.105, "freq_multiplier": 1, "phase": 180, "split": 0.19, "lean": 0.04}
+          comb:
+            sum:
+              second: {"type": "SIN", "amplitude": 0.74, "freq_multiplier": 2, "phase": 90}
+              sixth: {"type": "SIN", "amplitude": 0.14, "freq_multiplier": 6, "phase": 90}
+      distant_bell:
+        multiply:
+          third: {"type": "SIN", "amplitude": 0.1, "freq_multiplier": 3, "phase": 0}
+          even_partials:
+            sum:
+              body: {"type": "SIN", "amplitude": 0.8, "freq_multiplier": 2, "phase": 90}
+              brittle:
+                multiply:
+                  a: {"type": "SIN", "amplitude": 0.12, "freq_multiplier": 4, "phase": 90}
+                  b: {"type": "SIN", "amplitude": 0.65, "freq_multiplier": 6, "phase": 90}
+      breath: {"type": "SIN", "amplitude": 0.018, "freq_multiplier": 7, "phase": 0}
+  CATHEDRAL_ORGAN:
+    sum:
+      eight_foot: {"type": "SIN", "amplitude": 0.32, "freq_multiplier": 1, "phase": 0}
+      four_foot: {"type": "SIN", "amplitude": 0.15, "freq_multiplier": 2, "phase": 0}
+      mutation: {"type": "SIN", "amplitude": 0.07, "freq_multiplier": 3, "phase": 0}
+      two_foot: {"type": "SIN", "amplitude": 0.055, "freq_multiplier": 4, "phase": 0}
+      dark_triangle: {"type": "TRIANGLE", "amplitude": 0.14, "freq_multiplier": 1, "phase": 0, "tilt": 0.65}
+      iron_overtones:
+        multiply:
+          carrier: {"type": "SIN", "amplitude": 0.1, "freq_multiplier": 1, "phase": 0}
+          lattice:
+            sum:
+              second: {"type": "SIN", "amplitude": 0.75, "freq_multiplier": 2, "phase": 90}
+              fourth: {"type": "SIN", "amplitude": 0.2, "freq_multiplier": 4, "phase": 90}
+              nested:
+                multiply:
+                  a: {"type": "SIN", "amplitude": 0.14, "freq_multiplier": 6, "phase": 90}
+                  b:
+                    sum:
+                      c: {"type": "SIN", "amplitude": 0.7, "freq_multiplier": 2, "phase": 90}
+                      d: {"type": "SIN", "amplitude": 0.15, "freq_multiplier": 4, "phase": 90}
+  CATHEDRAL_KIT:
+    type: "SAMPLER"
+    sample_map:
+      - note: "C2"
+        sample: "KICK"
+        mpc_mode_keybind: "k"
+        gain: 0.79
+      - note: "D2"
+        sample: "SNARE"
+        mpc_mode_keybind: "s"
+        gain: 0.62
+      - note: "F#2"
+        sample: "CH"
+        mpc_mode_keybind: "h"
+        gain: 0.187
+      - note: "Bb2"
+        sample: "OH"
+        mpc_mode_keybind: "o"
+        gain: 0.204
+      - note: "B1"
+        sample: "KICK_PUNCH"
+        mpc_mode_keybind: "1"
+        gain: 0.64
+      - note: "E2"
+        sample: "SNARE_GHOST"
+        mpc_mode_keybind: "2"
+        gain: 0.16
+      - note: "Ab2"
+        sample: "CH_DUST"
+        mpc_mode_keybind: "3"
+        gain: 0.13
+      - note: "C#3"
+        sample: "OH_CUT"
+        mpc_mode_keybind: "4"
+        gain: 0.18
+      - note: "A1"
+        sample: "KICK_SUB"
+        mpc_mode_keybind: "5"
+        gain: 0.62
+      - note: "Eb2"
+        sample: "SNARE_METAL"
+        mpc_mode_keybind: "6"
+        gain: 0.246
+      - note: "A2"
+        sample: "CH_TICK"
+        mpc_mode_keybind: "7"
+        gain: 0.102
+      - note: "Eb3"
+        sample: "OH_LOW"
+        mpc_mode_keybind: "8"
+        gain: 0.18
+      - note: "F2"
+        sample: "FLOOR_TOM"
+        mpc_mode_keybind: "9"
+        gain: 0.48
+      - note: "G2"
+        sample: "SNARE_TAIL"
+        mpc_mode_keybind: "0"
+        gain: 0.22
+      - note: "B2"
+        sample: "CH_CLICK"
+        mpc_mode_keybind: "z"
+        gain: 0.1
+      - note: "F3"
+        sample: "OH_WASH"
+        mpc_mode_keybind: "x"
+        gain: 0.15
+songs:
+  velvet_circuit:
+    name: "01 - Velvet Circuit"
+    tempo: 132
+    beat_per_bar: 4
+    track_config:
+      bass:
+        generator: "VELVET_BASS"
+        gain: 0.33
+      lead:
+        generator: "VELVET_REED"
+        gain: 0.25
+      organ:
+        generator: "VELVET_ORGAN"
+        gain: 0.15
+      drums:
+        generator: "VELVET_KIT"
+        gain: 0.36
+    sequences:
+      - name: "01 The Club Beneath"
+        length: "2B"
+        n_repeats: 1
+        tracks:
+          bass:
+            - midi: "gothic_test/velvet_circuit_boot0_bass_00.mid"
+              start: "0"
+              loop: false
+              length: "2B"
+          lead: []
+          organ:
+            - midi: "gothic_test/velvet_circuit_boot0_organ_00.mid"
+              start: "0"
+              loop: false
+              length: "2B"
+          drums:
+            - midi: "gothic_test/velvet_circuit_boot0_drums_00.mid"
+              start: "0"
+              loop: false
+              length: "2B"
+      - name: "02 Cold Neon Bass"
+        length: "4B"
+        n_repeats: 1
+        tracks:
+          bass:
+            - midi: "gothic_test/velvet_circuit_intro0_bass_00.mid"
+              start: "0"
+              loop: false
+              length: "4B"
+          lead:
+            - midi: "gothic_test/velvet_circuit_intro0_lead_00.mid"
+              start: "0"
+              loop: false
+              length: "4B"
+          organ:
+            - midi: "gothic_test/velvet_circuit_intro0_organ_00.mid"
+              start: "1b120t"
+              loop: false
+              length: "3B2b840t"
+          drums:
+            - midi: "gothic_test/velvet_circuit_intro0_drums_00.mid"
+              start: "0"
+              loop: true
+              length: "3B"
+            - midi: "gothic_test/velvet_circuit_intro0_drums_03.mid"
+              start: "3B"
+              loop: false
+              length: "1B"
+      - name: "03 Velvet Corridor"
+        length: "8B"
+        n_repeats: 1
+        tracks:
+          bass:
+            - midi: "gothic_test/velvet_circuit_intro0_bass_00.mid"
+              start: "0"
+              loop: false
+              length: "4B"
+            - midi: "gothic_test/velvet_circuit_verse0_bass_04.mid"
+              start: "4B"
+              loop: false
+              length: "4B"
+          lead:
+            - midi: "gothic_test/velvet_circuit_verse0_lead_00.mid"
+              start: "0"
+              loop: false
+              length: "4B"
+            - midi: "gothic_test/velvet_circuit_verse0_lead_04.mid"
+              start: "4B"
+              loop: false
+              length: "4B"
+          organ:
+            - midi: "gothic_test/velvet_circuit_verse0_organ_00.mid"
+              start: "0"
+              loop: false
+              length: "4B"
+            - midi: "gothic_test/velvet_circuit_verse0_organ_04.mid"
+              start: "4B"
+              loop: false
+              length: "4B"
+          drums:
+            - midi: "gothic_test/velvet_circuit_verse0_drums_00.mid"
+              start: "0"
+              loop: true
+              length: "7B"
+            - midi: "gothic_test/velvet_circuit_verse0_drums_07.mid"
+              start: "7B"
+              loop: false
+              length: "1B"
+      - name: "04 Hands Like Winter"
+        length: "4B"
+        n_repeats: 1
+        tracks:
+          bass:
+            - midi: "gothic_test/velvet_circuit_lift0_bass_00.mid"
+              start: "0"
+              loop: false
+              length: "4B"
+          lead:
+            - midi: "gothic_test/velvet_circuit_lift0_lead_00.mid"
+              start: "0"
+              loop: false
+              length: "4B"
+          organ:
+            - midi: "gothic_test/velvet_circuit_lift0_organ_00.mid"
+              start: "0"
+              loop: false
+              length: "4B"
+          drums:
+            - midi: "gothic_test/velvet_circuit_verse0_drums_00.mid"
+              start: "0"
+              loop: true
+              length: "3B"
+            - midi: "gothic_test/velvet_circuit_verse0_drums_07.mid"
+              start: "3B"
+              loop: false
+              length: "1B"
+      - name: "05 Velvet Circuit"
+        length: "8B"
+        n_repeats: 2
+        tracks:
+          bass:
+            - midi: "gothic_test/velvet_circuit_intro0_bass_00.mid"
+              start: "0"
+              loop: false
+              length: "4B"
+            - midi: "gothic_test/velvet_circuit_verse0_bass_04.mid"
+              start: "4B"
+              loop: false
+              length: "4B"
+          lead:
+            - midi: "gothic_test/velvet_circuit_hook0_lead_00.mid"
+              start: "0"
+              loop: false
+              length: "4B"
+            - midi: "gothic_test/velvet_circuit_hook0_lead_04.mid"
+              start: "4B"
+              loop: false
+              length: "4B"
+          organ:
+            - midi: "gothic_test/velvet_circuit_hook0_organ_00.mid"
+              start: "0"
+              loop: false
+              length: "4B"
+            - midi: "gothic_test/velvet_circuit_hook0_organ_04.mid"
+              start: "4B"
+              loop: false
+              length: "4B"
+          drums:
+            - midi: "gothic_test/velvet_circuit_hook0_drums_00.mid"
+              start: "0"
+              loop: true
+              length: "7B"
+            - midi: "gothic_test/velvet_circuit_hook0_drums_07.mid"
+              start: "7B"
+              loop: false
+              length: "1B"
+      - name: "06 Broken Mirror"
+        length: "2B"
+        n_repeats: 1
+        tracks:
+          bass:
+            - midi: "gothic_test/velvet_circuit_turn0_bass_00.mid"
+              start: "0"
+              loop: false
+              length: "2B"
+          lead:
+            - midi: "gothic_test/velvet_circuit_turn0_lead_00.mid"
+              start: "0"
+              loop: false
+              length: "2B"
+          organ:
+            - midi: "gothic_test/velvet_circuit_turn0_organ_00.mid"
+              start: "0"
+              loop: false
+              length: "2B"
+          drums:
+            - midi: "gothic_test/velvet_circuit_turn0_drums_00.mid"
+              start: "0"
+              loop: false
+              length: "2B"
+      - name: "07 Corridor Reply"
+        length: "8B"
+        n_repeats: 1
+        tracks:
+          bass:
+            - midi: "gothic_test/velvet_circuit_intro0_bass_00.mid"
+              start: "0"
+              loop: false
+              length: "4B"
+            - midi: "gothic_test/velvet_circuit_verse0_bass_04.mid"
+              start: "4B"
+              loop: false
+              length: "4B"
+          lead:
+            - midi: "gothic_test/velvet_circuit_verse1_lead_00.mid"
+              start: "0"
+              loop: false
+              length: "4B"
+            - midi: "gothic_test/velvet_circuit_verse1_lead_04.mid"
+              start: "4B"
+              loop: false
+              length: "4B"
+          organ:
+            - midi: "gothic_test/velvet_circuit_verse1_organ_00.mid"
+              start: "0"
+              loop: false
+              length: "4B"
+            - midi: "gothic_test/velvet_circuit_verse1_organ_04.mid"
+              start: "4B"
+              loop: false
+              length: "4B"
+          drums:
+            - midi: "gothic_test/velvet_circuit_verse0_drums_00.mid"
+              start: "0"
+              loop: true
+              length: "7B"
+            - midi: "gothic_test/velvet_circuit_verse0_drums_07.mid"
+              start: "7B"
+              loop: false
+              length: "1B"
+      - name: "08 Black Staircase"
+        length: "4B"
+        n_repeats: 1
+        tracks:
+          bass:
+            - midi: "gothic_test/velvet_circuit_lift0_bass_00.mid"
+              start: "0"
+              loop: false
+              length: "4B"
+          lead:
+            - midi: "gothic_test/velvet_circuit_lift0_lead_00.mid"
+              start: "0"
+              loop: false
+              length: "4B"
+          organ:
+            - midi: "gothic_test/velvet_circuit_lift1_organ_00.mid"
+              start: "0"
+              loop: false
+              length: "4B"
+          drums:
+            - midi: "gothic_test/velvet_circuit_verse0_drums_00.mid"
+              start: "0"
+              loop: true
+              length: "3B"
+            - midi: "gothic_test/velvet_circuit_verse0_drums_07.mid"
+              start: "3B"
+              loop: false
+              length: "1B"
+      - name: "09 The Floor Returns"
+        length: "8B"
+        n_repeats: 1
+        tracks:
+          bass:
+            - midi: "gothic_test/velvet_circuit_intro0_bass_00.mid"
+              start: "0"
+              loop: false
+              length: "4B"
+            - midi: "gothic_test/velvet_circuit_verse0_bass_04.mid"
+              start: "4B"
+              loop: false
+              length: "4B"
+          lead:
+            - midi: "gothic_test/velvet_circuit_hook0_lead_00.mid"
+              start: "0"
+              loop: false
+              length: "4B"
+            - midi: "gothic_test/velvet_circuit_hook0_lead_04.mid"
+              start: "4B"
+              loop: false
+              length: "4B"
+          organ:
+            - midi: "gothic_test/velvet_circuit_hook1_organ_00.mid"
+              start: "0"
+              loop: false
+              length: "4B"
+            - midi: "gothic_test/velvet_circuit_hook1_organ_04.mid"
+              start: "4B"
+              loop: false
+              length: "4B"
+          drums:
+            - midi: "gothic_test/velvet_circuit_hook0_drums_00.mid"
+              start: "0"
+              loop: true
+              length: "7B"
+            - midi: "gothic_test/velvet_circuit_hook0_drums_07.mid"
+              start: "7B"
+              loop: false
+              length: "1B"
+      - name: "10 Empty Cloakroom"
+        length: "4B"
+        n_repeats: 1
+        tracks:
+          bass:
+            - midi: "gothic_test/velvet_circuit_break0_bass_00.mid"
+              start: "0"
+              loop: false
+              length: "4B"
+          lead: []
+          organ:
+            - midi: "gothic_test/velvet_circuit_break0_organ_00.mid"
+              start: "0"
+              loop: false
+              length: "4B"
+          drums:
+            - midi: "gothic_test/velvet_circuit_break0_drums_00.mid"
+              start: "0"
+              loop: false
+              length: "4B"
+      - name: "11 Behind The Curtain"
+        length: "8B"
+        n_repeats: 1
+        tracks:
+          bass:
+            - midi: "gothic_test/velvet_circuit_lift0_bass_00.mid"
+              start: "0"
+              loop: false
+              length: "4B"
+            - midi: "gothic_test/velvet_circuit_lift0_bass_00.mid"
+              start: "4B"
+              loop: false
+              length: "4B"
+          lead:
+            - midi: "gothic_test/velvet_circuit_lift0_lead_00.mid"
+              start: "0"
+              loop: false
+              length: "4B"
+            - midi: "gothic_test/velvet_circuit_lift0_lead_00.mid"
+              start: "4B"
+              loop: false
+              length: "4B"
+          organ:
+            - midi: "gothic_test/velvet_circuit_bridge0_organ_00.mid"
+              start: "0"
+              loop: false
+              length: "4B"
+            - midi: "gothic_test/velvet_circuit_bridge0_organ_00.mid"
+              start: "4B"
+              loop: false
+              length: "4B"
+          drums:
+            - midi: "gothic_test/velvet_circuit_bridge0_drums_00.mid"
+              start: "0"
+              loop: true
+              length: "7B"
+            - midi: "gothic_test/velvet_circuit_bridge0_drums_07.mid"
+              start: "7B"
+              loop: false
+              length: "1B"
+      - name: "12 Strobe And Smoke"
+        length: "4B"
+        n_repeats: 1
+        tracks:
+          bass:
+            - midi: "gothic_test/velvet_circuit_build0_bass_00.mid"
+              start: "0"
+              loop: false
+              length: "4B"
+          lead:
+            - midi: "gothic_test/velvet_circuit_build0_lead_00.mid"
+              start: "0"
+              loop: false
+              length: "4B"
+          organ:
+            - midi: "gothic_test/velvet_circuit_build0_organ_00.mid"
+              start: "0"
+              loop: false
+              length: "4B"
+          drums:
+            - midi: "gothic_test/velvet_circuit_build0_drums_00.mid"
+              start: "0"
+              loop: false
+              length: "4B"
+      - name: "13 Iron String Solo"
+        length: "4B"
+        n_repeats: 1
+        tracks:
+          bass:
+            - midi: "gothic_test/velvet_circuit_lift0_bass_00.mid"
+              start: "0"
+              loop: false
+              length: "4B"
+          lead:
+            - midi: "gothic_test/velvet_circuit_solo0_lead_00.mid"
+              start: "0"
+              loop: false
+              length: "4B"
+          organ:
+            - midi: "gothic_test/velvet_circuit_build0_organ_00.mid"
+              start: "0"
+              loop: false
+              length: "4B"
+          drums:
+            - midi: "gothic_test/velvet_circuit_hook0_drums_00.mid"
+              start: "0"
+              loop: true
+              length: "3B"
+            - midi: "gothic_test/velvet_circuit_hook0_drums_07.mid"
+              start: "3B"
+              loop: false
+              length: "1B"
+      - name: "14 Until The Lights Die"
+        length: "8B"
+        n_repeats: 2
+        tracks:
+          bass:
+            - midi: "gothic_test/velvet_circuit_intro0_bass_00.mid"
+              start: "0"
+              loop: false
+              length: "4B"
+            - midi: "gothic_test/velvet_circuit_verse0_bass_04.mid"
+              start: "4B"
+              loop: false
+              length: "4B"
+          lead:
+            - midi: "gothic_test/velvet_circuit_hook0_lead_00.mid"
+              start: "0"
+              loop: false
+              length: "4B"
+            - midi: "gothic_test/velvet_circuit_final0_lead_04.mid"
+              start: "4B"
+              loop: false
+              length: "4B"
+          organ:
+            - midi: "gothic_test/velvet_circuit_hook0_organ_00.mid"
+              start: "0"
+              loop: false
+              length: "4B"
+            - midi: "gothic_test/velvet_circuit_hook0_organ_04.mid"
+              start: "4B"
+              loop: false
+              length: "4B"
+          drums:
+            - midi: "gothic_test/velvet_circuit_hook0_drums_00.mid"
+              start: "0"
+              loop: true
+              length: "7B"
+            - midi: "gothic_test/velvet_circuit_hook0_drums_07.mid"
+              start: "7B"
+              loop: false
+              length: "1B"
+      - name: "15 Last Footsteps"
+        length: "2B"
+        n_repeats: 1
+        tracks:
+          bass:
+            - midi: "gothic_test/velvet_circuit_boot0_bass_00.mid"
+              start: "0"
+              loop: false
+              length: "2B"
+          lead: []
+          organ:
+            - midi: "gothic_test/velvet_circuit_boot0_organ_00.mid"
+              start: "0"
+              loop: false
+              length: "2B"
+          drums:
+            - midi: "gothic_test/velvet_circuit_coda0_drums_00.mid"
+              start: "0"
+              loop: false
+              length: "2B"
+      - name: "16 Leave The Door Open"
+        length: "4B"
+        n_repeats: 1
+        tracks:
+          bass:
+            - midi: "gothic_test/velvet_circuit_outro0_bass_00.mid"
+              start: "0"
+              loop: false
+              length: "4B"
+          lead:
+            - midi: "gothic_test/velvet_circuit_outro0_lead_00.mid"
+              start: "0"
+              loop: false
+              length: "4B"
+          organ:
+            - midi: "gothic_test/velvet_circuit_outro0_organ_00.mid"
+              start: "0"
+              loop: false
+              length: "4B"
+          drums:
+            - midi: "gothic_test/velvet_circuit_outro0_drums_00.mid"
+              start: "0"
+              loop: false
+              length: "4B"
+  black_glass_procession:
+    name: "02 - Black Glass Procession"
+    tempo: 108
+    beat_per_bar: 4
+    track_config:
+      bass:
+        generator: "GLASS_BASS"
+        gain: 0.33
+      lead:
+        generator: "GLASS_REED"
+        gain: 0.25
+      organ:
+        generator: "GLASS_ORGAN"
+        gain: 0.15
+      drums:
+        generator: "GLASS_KIT"
+        gain: 0.36
+    sequences:
+      - name: "01 Gates In The Rain"
+        length: "2B"
+        n_repeats: 1
+        tracks:
+          bass:
+            - midi: "gothic_test/black_glass_procession_boot0_bass_00.mid"
+              start: "0"
+              loop: false
+              length: "2B"
+          lead: []
+          organ:
+            - midi: "gothic_test/black_glass_procession_boot0_organ_00.mid"
+              start: "0"
+              loop: false
+              length: "2B"
+          drums:
+            - midi: "gothic_test/black_glass_procession_boot0_drums_00.mid"
+              start: "0"
+              loop: false
+              length: "2B"
+      - name: "02 Iron March"
+        length: "4B"
+        n_repeats: 1
+        tracks:
+          bass:
+            - midi: "gothic_test/black_glass_procession_intro0_bass_00.mid"
+              start: "0"
+              loop: false
+              length: "4B"
+          lead:
+            - midi: "gothic_test/black_glass_procession_intro0_lead_00.mid"
+              start: "0"
+              loop: false
+              length: "4B"
+          organ:
+            - midi: "gothic_test/black_glass_procession_intro0_organ_00.mid"
+              start: "1b120t"
+              loop: false
+              length: "3B2b840t"
+          drums:
+            - midi: "gothic_test/black_glass_procession_intro0_drums_00.mid"
+              start: "0"
+              loop: true
+              length: "3B"
+            - midi: "gothic_test/black_glass_procession_intro0_drums_03.mid"
+              start: "3B"
+              loop: false
+              length: "1B"
+      - name: "03 Black Glass Street"
+        length: "8B"
+        n_repeats: 1
+        tracks:
+          bass:
+            - midi: "gothic_test/black_glass_procession_intro0_bass_00.mid"
+              start: "0"
+              loop: false
+              length: "4B"
+            - midi: "gothic_test/black_glass_procession_verse0_bass_04.mid"
+              start: "4B"
+              loop: false
+              length: "4B"
+          lead:
+            - midi: "gothic_test/black_glass_procession_verse0_lead_00.mid"
+              start: "0"
+              loop: false
+              length: "4B"
+            - midi: "gothic_test/black_glass_procession_verse0_lead_04.mid"
+              start: "4B"
+              loop: false
+              length: "4B"
+          organ:
+            - midi: "gothic_test/black_glass_procession_verse0_organ_00.mid"
+              start: "0"
+              loop: false
+              length: "4B"
+            - midi: "gothic_test/black_glass_procession_verse0_organ_04.mid"
+              start: "4B"
+              loop: false
+              length: "4B"
+          drums:
+            - midi: "gothic_test/black_glass_procession_verse0_drums_00.mid"
+              start: "0"
+              loop: true
+              length: "7B"
+            - midi: "gothic_test/black_glass_procession_verse0_drums_07.mid"
+              start: "7B"
+              loop: false
+              length: "1B"
+      - name: "04 The Narrow Door"
+        length: "4B"
+        n_repeats: 1
+        tracks:
+          bass:
+            - midi: "gothic_test/black_glass_procession_lift0_bass_00.mid"
+              start: "0"
+              loop: false
+              length: "4B"
+          lead:
+            - midi: "gothic_test/black_glass_procession_lift0_lead_00.mid"
+              start: "0"
+              loop: false
+              length: "4B"
+          organ:
+            - midi: "gothic_test/black_glass_procession_lift0_organ_00.mid"
+              start: "0"
+              loop: false
+              length: "4B"
+          drums:
+            - midi: "gothic_test/black_glass_procession_verse0_drums_00.mid"
+              start: "0"
+              loop: true
+              length: "3B"
+            - midi: "gothic_test/black_glass_procession_verse0_drums_07.mid"
+              start: "3B"
+              loop: false
+              length: "1B"
+      - name: "05 Procession Hook"
+        length: "8B"
+        n_repeats: 1
+        tracks:
+          bass:
+            - midi: "gothic_test/black_glass_procession_intro0_bass_00.mid"
+              start: "0"
+              loop: false
+              length: "4B"
+            - midi: "gothic_test/black_glass_procession_verse0_bass_04.mid"
+              start: "4B"
+              loop: false
+              length: "4B"
+          lead:
+            - midi: "gothic_test/black_glass_procession_hook0_lead_00.mid"
+              start: "0"
+              loop: false
+              length: "4B"
+            - midi: "gothic_test/black_glass_procession_hook0_lead_04.mid"
+              start: "4B"
+              loop: false
+              length: "4B"
+          organ:
+            - midi: "gothic_test/black_glass_procession_hook0_organ_00.mid"
+              start: "0"
+              loop: false
+              length: "4B"
+            - midi: "gothic_test/black_glass_procession_hook0_organ_04.mid"
+              start: "4B"
+              loop: false
+              length: "4B"
+          drums:
+            - midi: "gothic_test/black_glass_procession_hook0_drums_00.mid"
+              start: "0"
+              loop: true
+              length: "7B"
+            - midi: "gothic_test/black_glass_procession_hook0_drums_07.mid"
+              start: "7B"
+              loop: false
+              length: "1B"
+      - name: "06 Chain Reaction"
+        length: "2B"
+        n_repeats: 1
+        tracks:
+          bass:
+            - midi: "gothic_test/black_glass_procession_turn0_bass_00.mid"
+              start: "0"
+              loop: false
+              length: "2B"
+          lead:
+            - midi: "gothic_test/black_glass_procession_turn0_lead_00.mid"
+              start: "0"
+              loop: false
+              length: "2B"
+          organ:
+            - midi: "gothic_test/black_glass_procession_turn0_organ_00.mid"
+              start: "0"
+              loop: false
+              length: "2B"
+          drums:
+            - midi: "gothic_test/black_glass_procession_turn0_drums_00.mid"
+              start: "0"
+              loop: false
+              length: "2B"
+      - name: "07 Street Of Statues"
+        length: "8B"
+        n_repeats: 1
+        tracks:
+          bass:
+            - midi: "gothic_test/black_glass_procession_intro0_bass_00.mid"
+              start: "0"
+              loop: false
+              length: "4B"
+            - midi: "gothic_test/black_glass_procession_verse0_bass_04.mid"
+              start: "4B"
+              loop: false
+              length: "4B"
+          lead:
+            - midi: "gothic_test/black_glass_procession_verse1_lead_00.mid"
+              start: "0"
+              loop: false
+              length: "4B"
+            - midi: "gothic_test/black_glass_procession_verse1_lead_04.mid"
+              start: "4B"
+              loop: false
+              length: "4B"
+          organ:
+            - midi: "gothic_test/black_glass_procession_verse1_organ_00.mid"
+              start: "0"
+              loop: false
+              length: "4B"
+            - midi: "gothic_test/black_glass_procession_verse1_organ_04.mid"
+              start: "4B"
+              loop: false
+              length: "4B"
+          drums:
+            - midi: "gothic_test/black_glass_procession_verse0_drums_00.mid"
+              start: "0"
+              loop: true
+              length: "7B"
+            - midi: "gothic_test/black_glass_procession_verse0_drums_07.mid"
+              start: "7B"
+              loop: false
+              length: "1B"
+      - name: "08 Under The Arch"
+        length: "4B"
+        n_repeats: 1
+        tracks:
+          bass:
+            - midi: "gothic_test/black_glass_procession_lift0_bass_00.mid"
+              start: "0"
+              loop: false
+              length: "4B"
+          lead:
+            - midi: "gothic_test/black_glass_procession_lift0_lead_00.mid"
+              start: "0"
+              loop: false
+              length: "4B"
+          organ:
+            - midi: "gothic_test/black_glass_procession_lift1_organ_00.mid"
+              start: "0"
+              loop: false
+              length: "4B"
+          drums:
+            - midi: "gothic_test/black_glass_procession_verse0_drums_00.mid"
+              start: "0"
+              loop: true
+              length: "3B"
+            - midi: "gothic_test/black_glass_procession_verse0_drums_07.mid"
+              start: "3B"
+              loop: false
+              length: "1B"
+      - name: "09 Procession Reply"
+        length: "8B"
+        n_repeats: 1
+        tracks:
+          bass:
+            - midi: "gothic_test/black_glass_procession_intro0_bass_00.mid"
+              start: "0"
+              loop: false
+              length: "4B"
+            - midi: "gothic_test/black_glass_procession_verse0_bass_04.mid"
+              start: "4B"
+              loop: false
+              length: "4B"
+          lead:
+            - midi: "gothic_test/black_glass_procession_hook0_lead_00.mid"
+              start: "0"
+              loop: false
+              length: "4B"
+            - midi: "gothic_test/black_glass_procession_hook0_lead_04.mid"
+              start: "4B"
+              loop: false
+              length: "4B"
+          organ:
+            - midi: "gothic_test/black_glass_procession_hook1_organ_00.mid"
+              start: "0"
+              loop: false
+              length: "4B"
+            - midi: "gothic_test/black_glass_procession_hook1_organ_04.mid"
+              start: "4B"
+              loop: false
+              length: "4B"
+          drums:
+            - midi: "gothic_test/black_glass_procession_hook0_drums_00.mid"
+              start: "0"
+              loop: true
+              length: "7B"
+            - midi: "gothic_test/black_glass_procession_hook0_drums_07.mid"
+              start: "7B"
+              loop: false
+              length: "1B"
+      - name: "10 Ash On The Steps"
+        length: "4B"
+        n_repeats: 1
+        tracks:
+          bass:
+            - midi: "gothic_test/black_glass_procession_break0_bass_00.mid"
+              start: "0"
+              loop: false
+              length: "4B"
+          lead: []
+          organ:
+            - midi: "gothic_test/black_glass_procession_break0_organ_00.mid"
+              start: "0"
+              loop: false
+              length: "4B"
+          drums:
+            - midi: "gothic_test/black_glass_procession_break0_drums_00.mid"
+              start: "0"
+              loop: false
+              length: "4B"
+      - name: "11 The Sunless Hall"
+        length: "8B"
+        n_repeats: 1
+        tracks:
+          bass:
+            - midi: "gothic_test/black_glass_procession_lift0_bass_00.mid"
+              start: "0"
+              loop: false
+              length: "4B"
+            - midi: "gothic_test/black_glass_procession_lift0_bass_00.mid"
+              start: "4B"
+              loop: false
+              length: "4B"
+          lead:
+            - midi: "gothic_test/black_glass_procession_lift0_lead_00.mid"
+              start: "0"
+              loop: false
+              length: "4B"
+            - midi: "gothic_test/black_glass_procession_lift0_lead_00.mid"
+              start: "4B"
+              loop: false
+              length: "4B"
+          organ:
+            - midi: "gothic_test/black_glass_procession_bridge0_organ_00.mid"
+              start: "0"
+              loop: false
+              length: "4B"
+            - midi: "gothic_test/black_glass_procession_bridge0_organ_00.mid"
+              start: "4B"
+              loop: false
+              length: "4B"
+          drums:
+            - midi: "gothic_test/black_glass_procession_bridge0_drums_00.mid"
+              start: "0"
+              loop: true
+              length: "7B"
+            - midi: "gothic_test/black_glass_procession_bridge0_drums_07.mid"
+              start: "7B"
+              loop: false
+              length: "1B"
+      - name: "12 Floor Tom Ritual"
+        length: "4B"
+        n_repeats: 1
+        tracks:
+          bass:
+            - midi: "gothic_test/black_glass_procession_build0_bass_00.mid"
+              start: "0"
+              loop: false
+              length: "4B"
+          lead:
+            - midi: "gothic_test/black_glass_procession_build0_lead_00.mid"
+              start: "0"
+              loop: false
+              length: "4B"
+          organ:
+            - midi: "gothic_test/black_glass_procession_build0_organ_00.mid"
+              start: "0"
+              loop: false
+              length: "4B"
+          drums:
+            - midi: "gothic_test/black_glass_procession_build0_drums_00.mid"
+              start: "0"
+              loop: false
+              length: "4B"
+      - name: "13 Shattered Glass Solo"
+        length: "4B"
+        n_repeats: 1
+        tracks:
+          bass:
+            - midi: "gothic_test/black_glass_procession_lift0_bass_00.mid"
+              start: "0"
+              loop: false
+              length: "4B"
+          lead:
+            - midi: "gothic_test/black_glass_procession_solo0_lead_00.mid"
+              start: "0"
+              loop: false
+              length: "4B"
+          organ:
+            - midi: "gothic_test/black_glass_procession_build0_organ_00.mid"
+              start: "0"
+              loop: false
+              length: "4B"
+          drums:
+            - midi: "gothic_test/black_glass_procession_hook0_drums_00.mid"
+              start: "0"
+              loop: true
+              length: "3B"
+            - midi: "gothic_test/black_glass_procession_hook0_drums_07.mid"
+              start: "3B"
+              loop: false
+              length: "1B"
+      - name: "14 The Last Procession"
+        length: "8B"
+        n_repeats: 1
+        tracks:
+          bass:
+            - midi: "gothic_test/black_glass_procession_intro0_bass_00.mid"
+              start: "0"
+              loop: false
+              length: "4B"
+            - midi: "gothic_test/black_glass_procession_verse0_bass_04.mid"
+              start: "4B"
+              loop: false
+              length: "4B"
+          lead:
+            - midi: "gothic_test/black_glass_procession_hook0_lead_00.mid"
+              start: "0"
+              loop: false
+              length: "4B"
+            - midi: "gothic_test/black_glass_procession_final0_lead_04.mid"
+              start: "4B"
+              loop: false
+              length: "4B"
+          organ:
+            - midi: "gothic_test/black_glass_procession_hook0_organ_00.mid"
+              start: "0"
+              loop: false
+              length: "4B"
+            - midi: "gothic_test/black_glass_procession_hook0_organ_04.mid"
+              start: "4B"
+              loop: false
+              length: "4B"
+          drums:
+            - midi: "gothic_test/black_glass_procession_hook0_drums_00.mid"
+              start: "0"
+              loop: true
+              length: "7B"
+            - midi: "gothic_test/black_glass_procession_hook0_drums_07.mid"
+              start: "7B"
+              loop: false
+              length: "1B"
+      - name: "15 Closing Gates"
+        length: "2B"
+        n_repeats: 1
+        tracks:
+          bass:
+            - midi: "gothic_test/black_glass_procession_boot0_bass_00.mid"
+              start: "0"
+              loop: false
+              length: "2B"
+          lead: []
+          organ:
+            - midi: "gothic_test/black_glass_procession_boot0_organ_00.mid"
+              start: "0"
+              loop: false
+              length: "2B"
+          drums:
+            - midi: "gothic_test/black_glass_procession_coda0_drums_00.mid"
+              start: "0"
+              loop: false
+              length: "2B"
+      - name: "16 No Morning Bells"
+        length: "4B"
+        n_repeats: 1
+        tracks:
+          bass:
+            - midi: "gothic_test/black_glass_procession_outro0_bass_00.mid"
+              start: "0"
+              loop: false
+              length: "4B"
+          lead:
+            - midi: "gothic_test/black_glass_procession_outro0_lead_00.mid"
+              start: "0"
+              loop: false
+              length: "4B"
+          organ:
+            - midi: "gothic_test/black_glass_procession_outro0_organ_00.mid"
+              start: "0"
+              loop: false
+              length: "4B"
+          drums:
+            - midi: "gothic_test/black_glass_procession_outro0_drums_00.mid"
+              start: "0"
+              loop: false
+              length: "4B"
+  cathedral_static:
+    name: "03 - Cathedral Static"
+    tempo: 138
+    beat_per_bar: 3
+    track_config:
+      bass:
+        generator: "CATHEDRAL_BASS"
+        gain: 0.33
+      lead:
+        generator: "CATHEDRAL_REED"
+        gain: 0.25
+      organ:
+        generator: "CATHEDRAL_ORGAN"
+        gain: 0.15
+      drums:
+        generator: "CATHEDRAL_KIT"
+        gain: 0.36
+    sequences:
+      - name: "01 Dust In The Nave"
+        length: "2B"
+        n_repeats: 1
+        tracks:
+          bass:
+            - midi: "gothic_test/cathedral_static_boot0_bass_00.mid"
+              start: "0"
+              loop: false
+              length: "2B"
+          lead: []
+          organ:
+            - midi: "gothic_test/cathedral_static_boot0_organ_00.mid"
+              start: "0"
+              loop: false
+              length: "2B"
+          drums:
+            - midi: "gothic_test/cathedral_static_boot0_drums_00.mid"
+              start: "0"
+              loop: false
+              length: "2B"
+      - name: "02 A Clock With No Hands"
+        length: "4B"
+        n_repeats: 1
+        tracks:
+          bass:
+            - midi: "gothic_test/cathedral_static_intro0_bass_00.mid"
+              start: "0"
+              loop: false
+              length: "4B"
+          lead:
+            - midi: "gothic_test/cathedral_static_intro0_lead_00.mid"
+              start: "0"
+              loop: false
+              length: "4B"
+          organ:
+            - midi: "gothic_test/cathedral_static_intro0_organ_00.mid"
+              start: "1b120t"
+              loop: false
+              length: "3B1b840t"
+          drums:
+            - midi: "gothic_test/cathedral_static_intro0_drums_00.mid"
+              start: "0"
+              loop: true
+              length: "3B"
+            - midi: "gothic_test/cathedral_static_intro0_drums_03.mid"
+              start: "3B"
+              loop: false
+              length: "1B"
+      - name: "03 Waltz Of The Wires"
+        length: "8B"
+        n_repeats: 1
+        tracks:
+          bass:
+            - midi: "gothic_test/cathedral_static_intro0_bass_00.mid"
+              start: "0"
+              loop: false
+              length: "4B"
+            - midi: "gothic_test/cathedral_static_verse0_bass_04.mid"
+              start: "4B"
+              loop: false
+              length: "4B"
+          lead:
+            - midi: "gothic_test/cathedral_static_verse0_lead_00.mid"
+              start: "0"
+              loop: false
+              length: "4B"
+            - midi: "gothic_test/cathedral_static_verse0_lead_04.mid"
+              start: "4B"
+              loop: false
+              length: "4B"
+          organ:
+            - midi: "gothic_test/cathedral_static_verse0_organ_00.mid"
+              start: "0"
+              loop: false
+              length: "4B"
+            - midi: "gothic_test/cathedral_static_verse0_organ_04.mid"
+              start: "4B"
+              loop: false
+              length: "4B"
+          drums:
+            - midi: "gothic_test/cathedral_static_intro0_drums_00.mid"
+              start: "0"
+              loop: true
+              length: "7B"
+            - midi: "gothic_test/cathedral_static_intro0_drums_03.mid"
+              start: "7B"
+              loop: false
+              length: "1B"
+      - name: "04 The Spiral Stair"
+        length: "4B"
+        n_repeats: 1
+        tracks:
+          bass:
+            - midi: "gothic_test/cathedral_static_lift0_bass_00.mid"
+              start: "0"
+              loop: false
+              length: "4B"
+          lead:
+            - midi: "gothic_test/cathedral_static_lift0_lead_00.mid"
+              start: "0"
+              loop: false
+              length: "4B"
+          organ:
+            - midi: "gothic_test/cathedral_static_lift0_organ_00.mid"
+              start: "0"
+              loop: false
+              length: "4B"
+          drums:
+            - midi: "gothic_test/cathedral_static_intro0_drums_00.mid"
+              start: "0"
+              loop: true
+              length: "3B"
+            - midi: "gothic_test/cathedral_static_intro0_drums_03.mid"
+              start: "3B"
+              loop: false
+              length: "1B"
+      - name: "05 Cathedral Static"
+        length: "8B"
+        n_repeats: 2
+        tracks:
+          bass:
+            - midi: "gothic_test/cathedral_static_intro0_bass_00.mid"
+              start: "0"
+              loop: false
+              length: "4B"
+            - midi: "gothic_test/cathedral_static_verse0_bass_04.mid"
+              start: "4B"
+              loop: false
+              length: "4B"
+          lead:
+            - midi: "gothic_test/cathedral_static_hook0_lead_00.mid"
+              start: "0"
+              loop: false
+              length: "4B"
+            - midi: "gothic_test/cathedral_static_hook0_lead_04.mid"
+              start: "4B"
+              loop: false
+              length: "4B"
+          organ:
+            - midi: "gothic_test/cathedral_static_hook0_organ_00.mid"
+              start: "0"
+              loop: false
+              length: "4B"
+            - midi: "gothic_test/cathedral_static_hook0_organ_04.mid"
+              start: "4B"
+              loop: false
+              length: "4B"
+          drums:
+            - midi: "gothic_test/cathedral_static_hook0_drums_00.mid"
+              start: "0"
+              loop: true
+              length: "7B"
+            - midi: "gothic_test/cathedral_static_hook0_drums_07.mid"
+              start: "7B"
+              loop: false
+              length: "1B"
+      - name: "06 Bells In Reverse"
+        length: "2B"
+        n_repeats: 1
+        tracks:
+          bass:
+            - midi: "gothic_test/cathedral_static_turn0_bass_00.mid"
+              start: "0"
+              loop: false
+              length: "2B"
+          lead:
+            - midi: "gothic_test/cathedral_static_turn0_lead_00.mid"
+              start: "0"
+              loop: false
+              length: "2B"
+          organ:
+            - midi: "gothic_test/cathedral_static_turn0_organ_00.mid"
+              start: "0"
+              loop: false
+              length: "2B"
+          drums:
+            - midi: "gothic_test/cathedral_static_turn0_drums_00.mid"
+              start: "0"
+              loop: false
+              length: "2B"
+      - name: "07 Wire Waltz Reply"
+        length: "8B"
+        n_repeats: 1
+        tracks:
+          bass:
+            - midi: "gothic_test/cathedral_static_intro0_bass_00.mid"
+              start: "0"
+              loop: false
+              length: "4B"
+            - midi: "gothic_test/cathedral_static_verse0_bass_04.mid"
+              start: "4B"
+              loop: false
+              length: "4B"
+          lead:
+            - midi: "gothic_test/cathedral_static_verse1_lead_00.mid"
+              start: "0"
+              loop: false
+              length: "4B"
+            - midi: "gothic_test/cathedral_static_verse1_lead_04.mid"
+              start: "4B"
+              loop: false
+              length: "4B"
+          organ:
+            - midi: "gothic_test/cathedral_static_verse1_organ_00.mid"
+              start: "0"
+              loop: false
+              length: "4B"
+            - midi: "gothic_test/cathedral_static_verse1_organ_04.mid"
+              start: "4B"
+              loop: false
+              length: "4B"
+          drums:
+            - midi: "gothic_test/cathedral_static_intro0_drums_00.mid"
+              start: "0"
+              loop: true
+              length: "7B"
+            - midi: "gothic_test/cathedral_static_intro0_drums_03.mid"
+              start: "7B"
+              loop: false
+              length: "1B"
+      - name: "08 Choir Of Sparks"
+        length: "4B"
+        n_repeats: 1
+        tracks:
+          bass:
+            - midi: "gothic_test/cathedral_static_lift0_bass_00.mid"
+              start: "0"
+              loop: false
+              length: "4B"
+          lead:
+            - midi: "gothic_test/cathedral_static_lift0_lead_00.mid"
+              start: "0"
+              loop: false
+              length: "4B"
+          organ:
+            - midi: "gothic_test/cathedral_static_lift1_organ_00.mid"
+              start: "0"
+              loop: false
+              length: "4B"
+          drums:
+            - midi: "gothic_test/cathedral_static_intro0_drums_00.mid"
+              start: "0"
+              loop: true
+              length: "3B"
+            - midi: "gothic_test/cathedral_static_intro0_drums_03.mid"
+              start: "3B"
+              loop: false
+              length: "1B"
+      - name: "09 Stained Glass Hook"
+        length: "8B"
+        n_repeats: 1
+        tracks:
+          bass:
+            - midi: "gothic_test/cathedral_static_intro0_bass_00.mid"
+              start: "0"
+              loop: false
+              length: "4B"
+            - midi: "gothic_test/cathedral_static_verse0_bass_04.mid"
+              start: "4B"
+              loop: false
+              length: "4B"
+          lead:
+            - midi: "gothic_test/cathedral_static_hook0_lead_00.mid"
+              start: "0"
+              loop: false
+              length: "4B"
+            - midi: "gothic_test/cathedral_static_hook0_lead_04.mid"
+              start: "4B"
+              loop: false
+              length: "4B"
+          organ:
+            - midi: "gothic_test/cathedral_static_hook1_organ_00.mid"
+              start: "0"
+              loop: false
+              length: "4B"
+            - midi: "gothic_test/cathedral_static_hook1_organ_04.mid"
+              start: "4B"
+              loop: false
+              length: "4B"
+          drums:
+            - midi: "gothic_test/cathedral_static_hook0_drums_00.mid"
+              start: "0"
+              loop: true
+              length: "7B"
+            - midi: "gothic_test/cathedral_static_hook0_drums_07.mid"
+              start: "7B"
+              loop: false
+              length: "1B"
+      - name: "10 The Organ Breathes"
+        length: "4B"
+        n_repeats: 1
+        tracks:
+          bass:
+            - midi: "gothic_test/cathedral_static_break0_bass_00.mid"
+              start: "0"
+              loop: false
+              length: "4B"
+          lead: []
+          organ:
+            - midi: "gothic_test/cathedral_static_break0_organ_00.mid"
+              start: "0"
+              loop: false
+              length: "4B"
+          drums:
+            - midi: "gothic_test/cathedral_static_break0_drums_00.mid"
+              start: "0"
+              loop: false
+              length: "4B"
+      - name: "11 Beneath The Rose Window"
+        length: "8B"
+        n_repeats: 1
+        tracks:
+          bass:
+            - midi: "gothic_test/cathedral_static_lift0_bass_00.mid"
+              start: "0"
+              loop: false
+              length: "4B"
+            - midi: "gothic_test/cathedral_static_lift0_bass_00.mid"
+              start: "4B"
+              loop: false
+              length: "4B"
+          lead:
+            - midi: "gothic_test/cathedral_static_lift0_lead_00.mid"
+              start: "0"
+              loop: false
+              length: "4B"
+            - midi: "gothic_test/cathedral_static_lift0_lead_00.mid"
+              start: "4B"
+              loop: false
+              length: "4B"
+          organ:
+            - midi: "gothic_test/cathedral_static_bridge0_organ_00.mid"
+              start: "0"
+              loop: false
+              length: "4B"
+            - midi: "gothic_test/cathedral_static_bridge0_organ_00.mid"
+              start: "4B"
+              loop: false
+              length: "4B"
+          drums:
+            - midi: "gothic_test/cathedral_static_bridge0_drums_00.mid"
+              start: "0"
+              loop: true
+              length: "7B"
+            - midi: "gothic_test/cathedral_static_bridge0_drums_07.mid"
+              start: "7B"
+              loop: false
+              length: "1B"
+      - name: "12 Pendulum Build"
+        length: "4B"
+        n_repeats: 1
+        tracks:
+          bass:
+            - midi: "gothic_test/cathedral_static_build0_bass_00.mid"
+              start: "0"
+              loop: false
+              length: "4B"
+          lead:
+            - midi: "gothic_test/cathedral_static_build0_lead_00.mid"
+              start: "0"
+              loop: false
+              length: "4B"
+          organ:
+            - midi: "gothic_test/cathedral_static_build0_organ_00.mid"
+              start: "0"
+              loop: false
+              length: "4B"
+          drums:
+            - midi: "gothic_test/cathedral_static_build0_drums_00.mid"
+              start: "0"
+              loop: false
+              length: "4B"
+      - name: "13 Black Candle Solo"
+        length: "4B"
+        n_repeats: 1
+        tracks:
+          bass:
+            - midi: "gothic_test/cathedral_static_lift0_bass_00.mid"
+              start: "0"
+              loop: false
+              length: "4B"
+          lead:
+            - midi: "gothic_test/cathedral_static_solo0_lead_00.mid"
+              start: "0"
+              loop: false
+              length: "4B"
+          organ:
+            - midi: "gothic_test/cathedral_static_build0_organ_00.mid"
+              start: "0"
+              loop: false
+              length: "4B"
+          drums:
+            - midi: "gothic_test/cathedral_static_hook0_drums_00.mid"
+              start: "0"
+              loop: true
+              length: "3B"
+            - midi: "gothic_test/cathedral_static_hook0_drums_07.mid"
+              start: "3B"
+              loop: false
+              length: "1B"
+      - name: "14 Cathedral Afterimage"
+        length: "8B"
+        n_repeats: 2
+        tracks:
+          bass:
+            - midi: "gothic_test/cathedral_static_intro0_bass_00.mid"
+              start: "0"
+              loop: false
+              length: "4B"
+            - midi: "gothic_test/cathedral_static_verse0_bass_04.mid"
+              start: "4B"
+              loop: false
+              length: "4B"
+          lead:
+            - midi: "gothic_test/cathedral_static_hook0_lead_00.mid"
+              start: "0"
+              loop: false
+              length: "4B"
+            - midi: "gothic_test/cathedral_static_final0_lead_04.mid"
+              start: "4B"
+              loop: false
+              length: "4B"
+          organ:
+            - midi: "gothic_test/cathedral_static_hook0_organ_00.mid"
+              start: "0"
+              loop: false
+              length: "4B"
+            - midi: "gothic_test/cathedral_static_hook0_organ_04.mid"
+              start: "4B"
+              loop: false
+              length: "4B"
+          drums:
+            - midi: "gothic_test/cathedral_static_hook0_drums_00.mid"
+              start: "0"
+              loop: true
+              length: "7B"
+            - midi: "gothic_test/cathedral_static_hook0_drums_07.mid"
+              start: "7B"
+              loop: false
+              length: "1B"
+      - name: "15 The Clock Stops"
+        length: "2B"
+        n_repeats: 1
+        tracks:
+          bass:
+            - midi: "gothic_test/cathedral_static_boot0_bass_00.mid"
+              start: "0"
+              loop: false
+              length: "2B"
+          lead: []
+          organ:
+            - midi: "gothic_test/cathedral_static_boot0_organ_00.mid"
+              start: "0"
+              loop: false
+              length: "2B"
+          drums:
+            - midi: "gothic_test/cathedral_static_coda0_drums_00.mid"
+              start: "0"
+              loop: false
+              length: "2B"
+      - name: "16 Dust Returns"
+        length: "4B"
+        n_repeats: 1
+        tracks:
+          bass:
+            - midi: "gothic_test/cathedral_static_outro0_bass_00.mid"
+              start: "0"
+              loop: false
+              length: "4B"
+          lead:
+            - midi: "gothic_test/cathedral_static_outro0_lead_00.mid"
+              start: "0"
+              loop: false
+              length: "4B"
+          organ:
+            - midi: "gothic_test/cathedral_static_outro0_organ_00.mid"
+              start: "0"
+              loop: false
+              length: "4B"
+          drums:
+            - midi: "gothic_test/cathedral_static_outro0_drums_00.mid"
+              start: "0"
+              loop: false
+              length: "4B"

@@ -80,6 +80,7 @@ bool MM_WaveEditor_open(MM_WaveEditor *e, const MM_Project *p, size_t track)
 {
     if (e->root) return true;
     const MM_Track *t = &p->tracks_arr[track];
+    if (t->n_pads) return false;
     size_t which = t->wavetable ? 3 + (size_t)(t->wavetable - p->wave_tables) : (size_t)t->wave;
     return preset(e, p, which);
 }

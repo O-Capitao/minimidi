@@ -1,7 +1,7 @@
 name: "Pocket Circuit Wave Shapes"
 sample_rate: 44000
 ppqn: 960
-wave_shapes:
+generators:
   BASS_BLEND:
     sum:
       square_fundamental:
@@ -49,13 +49,13 @@ songs:
     beat_per_bar: 4
     track_config:
       bass:
-        wave: BASS_BLEND
+        generator: BASS_BLEND
         gain: 0.58
       lead_one:
-        wave: LEAD_MULTIPLIED
+        generator: LEAD_MULTIPLIED
         gain: 0.32
       lead_two:
-        wave: TILTED_TRIANGLE
+        generator: TILTED_TRIANGLE
         gain: 0.28
     sequences:
       - name: "intro"

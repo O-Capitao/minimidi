@@ -63,3 +63,7 @@ MYNOTEZ.md
 /tests/test_tui
 
 *.idx
+
+*.mid
+*.wav
+*.WAV

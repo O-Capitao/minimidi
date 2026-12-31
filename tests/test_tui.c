@@ -1,6 +1,7 @@
 #define _POSIX_C_SOURCE 200809L
 
 #include "tui/minimidi-tui.h"
+#include "sampler-fixtures.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -23,20 +24,99 @@ static void key(MM_TUI *tui, int value)
     CHECK(MM_TUI_step(tui) == 0);
 }
 
+static void test_mpc(MM_TUI *tui, MM_Project *project, MM_AudioEngine *engine)
+{
+    char label[128];
+    float out[16];
+    key(tui, 'd');
+    CHECK(tui->dialog == MM_DIALOG_NONE); /* Synth track. */
+    key(tui, 'G');
+    key(tui, KEY_UP);
+    key(tui, '\n');
+    CHECK(project->active_song == 38);
+    CHECK(project->tracks_arr[0].n_pads == 12);
+    key(tui, 'e'); key(tui, 'd');
+    CHECK(tui->dialog == MM_DIALOG_NONE); /* EDIT gating. */
+    key(tui, ' '); key(tui, 'd');
+    CHECK(tui->punching && tui->dialog == MM_DIALOG_NONE);
+    key(tui, 27); key(tui, 27);
+    tui->is_dirty = false;
+    key(tui, 'w');
+    CHECK(tui->dialog == MM_DIALOG_NONE); /* No wave draft for sampler. */
+    key(tui, 'd');
+    CHECK(tui->dialog == MM_DIALOG_MPC);
+    CHECK(tui->mpc_selection == 0);
+    CHECK(mvwinnstr(tui->modal_win, 2, 3, label, sizeof(label) - 1) != ERR);
+    CHECK(strstr(label, ".wav") != NULL);
+    CHECK(mvwinnstr(tui->modal_win, 3, 3, label, sizeof(label) - 1) != ERR);
+    CHECK(strstr(label, "Key: q") != NULL);
+    key(tui, 'q'); /* Binding overrides normal quit in MPC. */
+    CHECK(tui->is_running);
+    MM_AudioEngine_render(engine, out, 16);
+    CHECK(!engine->playing && out[0] == 0.125f);
+    CHECK(engine->sequence_samples == 0);
+    CHECK(!tui->is_dirty);
+    key(tui, '+'); /* '+' is another pad binding. */
+    MM_AudioEngine_render(engine, out, 1);
+    CHECK(out[0] == 0.25f); /* Overlapping pads. */
+    CHECK(!tui->is_dirty);
+    double before = project->tracks_arr[0].pads[0].gain;
+    CHECK(before == 0.5);
+    key(tui, KEY_PPAGE);
+    CHECK(project->tracks_arr[0].pads[0].gain > before);
+    CHECK(tui->is_dirty);
+    double edited = project->tracks_arr[0].pads[0].gain;
+    key(tui, KEY_RIGHT); CHECK(tui->mpc_selection == 1);
+    key(tui, KEY_DOWN); CHECK(tui->mpc_selection == 2); /* Minimum width has one column. */
+    for (size_t i = 0; i < 10; i++) key(tui, KEY_DOWN);
+    CHECK(tui->mpc_selection == 11);
+    CHECK(mvwinnstr(tui->modal_win, 0, 2, label, sizeof(label) - 1) != ERR);
+    CHECK(strstr(label, "MPC 12/12") != NULL);
+    key(tui, KEY_UP); CHECK(tui->mpc_selection == 10);
+    key(tui, KEY_LEFT); CHECK(tui->mpc_selection == 9);
+    key(tui, 27);
+    CHECK(tui->dialog == MM_DIALOG_NONE);
+    key(tui, 'G'); key(tui, KEY_DOWN); key(tui, '\n');
+    CHECK(project->active_song == 39);
+    key(tui, 'G'); key(tui, KEY_UP); key(tui, '\n');
+    CHECK(project->tracks_arr[0].pads[0].gain == edited);
+    key(tui, 'd');
+    CHECK(resizeterm(40, 100) == OK);
+    key(tui, KEY_RESIZE);
+    CHECK(tui->dialog == MM_DIALOG_NONE);
+    key(tui, 'd'); key(tui, KEY_DOWN);
+    CHECK(tui->mpc_selection == 3); /* Three columns on a wide terminal. */
+    key(tui, KEY_RIGHT); CHECK(tui->mpc_selection == 4);
+    key(tui, 'k');
+    MM_AudioEngine_render(engine, out, 1);
+    CHECK(out[0] > 0);
+
+    key(tui, 27);
+}
+
 int main(void)
 {
     char path[] = "/tmp/minimidi-tui-XXXXXX";
     int fd = mkstemp(path);
     FILE *fixture = fd >= 0 ? fdopen(fd, "w") : NULL;
     FILE *screen = tmpfile();
+    char wav_path[128];
+    snprintf(wav_path, sizeof(wav_path), "%s.wav", path);
+    if (sample_fixture(wav_path, 1, 16, 1, 128)) return 2;
     if (!fixture || !screen) return 2;
+    fprintf(fixture, "samples:\n  HIT: {sample: '%s'}\ngenerators:\n  KIT:\n"
+            "    type: SAMPLER\n    sample_map:\n", wav_path);
+    const char *notes[] = {"C2", "C#2", "D2", "D#2", "E2", "F2", "F#2", "G2", "G#2", "A2", "A#2", "B2"};
+    const char *bindings = "q+ksabcdefgh";
+    for (size_t i = 0; i < 12; i++)
+        fprintf(fixture, "      - {note: '%s', sample: HIT, mpc_mode_keybind: '%c', gain: 0.5}\n", notes[i], bindings[i]);
     fputs("name: Selector Test\nsample_rate: 8000\nppqn: 96\nsongs:\n", fixture);
     /* Enough songs to scroll even on a large terminal; varying track counts. */
     for (size_t i = 0; i < 40; i++) {
         fprintf(fixture, "  song%zu:\n    name: Song %zu\n    tempo: %zu\n"
                 "    beat_per_bar: %zu\n    track_config:\n", i, i, 120 + i, 2 + i % 3);
         for (size_t t = 0; t <= i % MM_MAX_TRACKS; t++)
-            fprintf(fixture, "      track%zu: {wave: SIN, gain: 0.5}\n", t);
+            fprintf(fixture, "      track%zu: {generator: %s, gain: 0.5}\n", t, i == 38 && t == 0 ? "KIT" : "SIN");
         fputs("    sequences:\n      - name: one\n        length: 1B\n        tracks: {}\n", fixture);
     }
     fclose(fixture);
@@ -175,6 +255,8 @@ int main(void)
     CHECK(project.active_song == 39);
     CHECK(tui.rows == 12 && tui.cols == 40);
 
+    test_mpc(&tui, &project, &engine);
+
     MM_AudioEngine_destroy(&engine);
     MM_TUI_destroy(&tui);
     MM_Ring_Buffer__free(queue);
@@ -184,6 +266,7 @@ int main(void)
     close(saved_output);
     fclose(screen);
     unlink(path);
+    unlink(wav_path);
     printf("TUI: %u checks, %u failures\n", checks, failures);
     return failures ? 1 : 0;
 }

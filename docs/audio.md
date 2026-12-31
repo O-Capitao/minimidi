@@ -16,11 +16,12 @@ zero is treated as note-off. Other channel messages, meta events (including
 tempo changes), and SysEx data are skipped. Their timing still contributes to
 the source track duration.
 
-There is one oscillator per logical song track, so playback is monophonic
+Synth tracks have one oscillator per logical song track, so playback is monophonic
 within that track even if its MIDI contains chords or multiple channels. The
 latest note-on becomes active; a note-off silences it only when it matches the
 currently active note. Velocity, program changes, controllers, pitch bend,
-aftertouch, envelopes, and instruments are not modeled.
+aftertouch, envelopes, and program-selected instruments are not modeled. Sampler playback
+is described below.
 
 The audio callback mixes all configured tracks into a single floating-point
 mono channel and clamps the result to `[-1.0, 1.0]`. The mixer screen shows a
@@ -34,6 +35,29 @@ complete arrangement has ended rewinds first.
 Distinct MIDI paths are cached in the runtime project, so reusing a file across
 songs or multiple assignments does not parse or store it more than once.
 
+## Sampler playback
+
+Each sampler track owns one sequenced voice and one live audition voice per
+mapped pad (at most 128). Each voice reads a project-owned processed mono buffer.
+MIDI note-ons trigger one-shots independently of note duration and velocity;
+unmapped notes and note-offs are ignored. Different pads overlap; retriggering
+the same pad restarts it. Pad gain multiplies track gain before the mix is clamped.
+Synth tracks and sampler tracks can play together in a song.
+
+Sample tails continue across clip and clip-loop boundaries, and sequenced voices
+clear at sequence boundaries and arrangement completion. Pausing freezes
+sequenced voices. Seeking clears voices and resumes hits at their elapsed
+sample position in the selected clip, so expired hits are not replayed. A seek
+does not reconstruct tails from earlier clips or earlier loop iterations.
+
+MPC audition uses separate voices and runs even while paused or after arrangement
+completion, without advancing the transport. Closing MPC lets audition finish.
+Live voices continue across automatic sequence changes; stop, rewind, seek, and
+song changes clear them. The queue retains its one-producer/one-consumer contract.
+Samples are decoded, downmixed, trimmed, resampled, and faded before audio starts;
+rendering only advances fixed voice cursors and mixes existing buffer values.
+Pad gain edits stop the PortAudio stream while updating per-track session data.
+
 ## Threading and transport
 
 The main/UI thread produces `MM_AudioCommand` values and the PortAudio callback
@@ -43,7 +67,8 @@ Push/pop copy fixed-size values and return false for full/empty queues. Storage
 reserves one extra internal slot, so the public capacity remains the requested
 number of commands. Release/acquire operations publish queue contents.
 
-Commands cover play, pause, stop, return to beginning, and seek. Seek carries a
+Commands cover play, pause, stop, return to beginning, seek, and live sample
+triggers carrying a track index and MIDI note. Seek carries a
 sequence index, tick, serial, and requested playback state. The published seek
 serial lets the UI wait for callback acknowledgement before following position.
 The callback owns playback cursors, sequence repeats, oscillator phases, and
@@ -66,7 +91,7 @@ rejects a live stream or an invalid song index without changing the song.
 
 Switching saves session tempo and gains on the outgoing song and restores the
 incoming song's settings and wave pointers. It drains pending commands while
-both queue endpoints are quiescent, resets all track cursors and oscillators,
+both queue endpoints are quiescent, resets all track cursors, oscillators, and sample voices,
 clears posted notes/peak/seek acknowledgement, and rewinds the new song paused.
 Audio track storage has four slots allocated at initialization, so selecting a
 song with more tracks requires no callback allocation. Selecting the current

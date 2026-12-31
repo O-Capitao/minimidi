@@ -55,10 +55,11 @@ typedef struct MM_TUI {
 
     bool is_running;
     bool is_playing;
-    enum { MM_DIALOG_NONE, MM_DIALOG_HELP, MM_DIALOG_WAVE, MM_DIALOG_SONG } dialog;
+    enum { MM_DIALOG_NONE, MM_DIALOG_HELP, MM_DIALOG_WAVE, MM_DIALOG_SONG, MM_DIALOG_MPC } dialog;
     MM_WaveEditor *(*song_waves)[MM_MAX_TRACKS]; /* owned per-song session waves */
     MM_WaveEditor **waves; /* borrowed active song's wave slots */
     size_t song_selection;
+    size_t mpc_selection;
     MM_WaveEditor *wave_draft;
     size_t help_scroll;
     size_t sequence;

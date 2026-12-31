@@ -45,12 +45,17 @@ bundled YAML projects. It covers time/wave helpers, MIDI acceptance/rejections,
 project parsing and YAML round trips, arrangement compilation, multitrack
 projects, tick conversions, queue behavior/concurrency, offline audio, and
 sequence transitions, multi-song parsing and serialization, shared resources,
-independent song timing, and paused audio switching with stale command removal.
+independent song timing, and paused audio switching with stale command removal. Sampler checks use
+the WAVs in `samples/` plus generated diagnostic fixtures for PCM/float formats,
+malformed data, processing, schema validation/round trips, MIDI one-shots,
+overlap/retrigger, seeking, paused/live audition, and per-track pad gain state.
 
 `tests/test_tui.c` uses real ncurses windows with captured output and injected
 keys, backed by an offline audio engine. It covers the READ song selector,
 scrolling, Enter/Esc, EDIT/PUNCH gating, track-count changes, minimum-size resize,
-and session MIDI/tempo/gain/wave preservation across songs. Both executables run
+and session MIDI/tempo/gain/wave preservation across songs. MPC tests cover
+READ/EDIT/PUNCH gating, pad labels, key conflicts, scrolling at 40×12, grid
+navigation, gain edits, song persistence, and resize cancellation. Both executables run
 under sanitizers. These checks do not establish terminal emulator rendering,
 live PortAudio stop/restart behavior, or audible quality; retain manual checks.
 
@@ -68,7 +73,11 @@ relevant. Avoid tests that simply duplicate an implementation's internal steps.
    while paused and playing, and verify edits persist when switching back.
 5. For editor changes, exercise insertion, move/resize/delete, copy/paste,
    canceled and committed wave drafts, and dirty-state behavior.
-6. Resize the terminal, quit, and inspect diagnostics for unexpected errors.
+6. Launch `./minimidi sampler_project.yaml`, press `d`, audition `k`/`s`/`h`,
+   focus pads with arrows, adjust gain with Page Up/Page Down, and close with
+   Esc. Check pad overlap and audition while paused/playing, then insert sampler
+   MIDI notes in EDIT/PUNCH and play them.
+7. Resize the terminal, quit, and inspect diagnostics for unexpected errors.
 
 Session edits are currently volatile. Use disposable fixtures if experimenting
 with the YAML writer API, which replaces its destination. Consult

@@ -34,7 +34,8 @@ and unchanged settings leave a clean session clean.
 | Go to a specific sequence | `g`, type number, Enter | Same |
 | Open mixer | `m` | Same |
 | Set tempo | `t` | Same |
-| Configure the focused track's wave | `w` | Same |
+| Configure the focused synth track's wave | `w` | Same |
+| Open focused sampler track's MPC pads | `d` | — |
 | Show help for the current mode | `?` or F1 | Same |
 | Move time cursor to sequence start | Home | Same |
 | Stop playback and return to sequence start | `s` | — |
@@ -129,6 +130,24 @@ Delete or Backspace removes the selected note and its paired note-off event,
 marks the session dirty, and returns to EDIT at the same time and pitch.
 Deleting from a looping clip removes that source note from all its repetitions.
 Esc from PUNCH returns to EDIT. A second Esc returns to READ.
+
+### MPC sampler pads
+
+In READ with a sampler track focused, `d` opens MPC. Each rectangle shows the
+original sample filename, configured keyboard binding, and current pad gain.
+Arrow keys move focus through the grid, scrolling to additional pads as needed.
+The grid adapts to terminal width. Press a configured key to play one repetition
+of its sample, whether the transport is paused or playing. Live hits are audition
+only; they do not insert MIDI events or mark the session dirty. EDIT/PUNCH use
+the same note-editing controls on sampler tracks as on synth tracks.
+
+`+`/`-` or Page Up/Page Down change the focused pad's gain in 1 dB steps from
+-60 dB (mute) through +6 dB. Gain changes apply immediately, mark the session
+dirty, and persist per song/track until exit. Configured bindings take priority
+over printable controls, including `+`, `-`, and `q`; Page Up/Page Down remain
+available for gain. Esc closes MPC; exit MPC before using normal transport,
+song selection, or quit controls. Resizing closes MPC. Closing the view lets
+live sample tails finish. Wave configuration (`w`) is unavailable on sampler tracks.
 
 ### Mixer and configuration
 

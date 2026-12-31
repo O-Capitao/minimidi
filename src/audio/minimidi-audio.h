@@ -23,9 +23,16 @@ typedef struct MM_Synth {
     const MM_Wavetable *wavetable;
 } MM_Synth;
 
+typedef struct MM_SampleVoice {
+    size_t position;
+    bool active;
+} MM_SampleVoice;
+
 typedef struct MM_AudioTrack {
     _Atomic(double) gain;
     MM_Synth synth;
+    MM_SampleVoice sample_voices[128];
+    MM_SampleVoice preview_voices[128];
     MM_SequenceTrack *arrangement;
     size_t clip_index;
     size_t event_index;

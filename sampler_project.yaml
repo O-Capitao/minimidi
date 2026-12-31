@@ -1,0 +1,39 @@
+name: Sampler Studio
+sample_rate: 44100
+ppqn: 960
+samples:
+  KICK:
+    sample: samples/kick.wav
+    semitones_shift: -2
+    fade_in_ms: 20
+    fade_out_ms: 5
+    fade_curve: LINEAR
+  SNARE:
+    sample: samples/snare.wav
+    fade_in_ms: 2
+    fade_out_ms: 5
+    fade_curve: EXP
+  HAT:
+    sample: samples/hat.wav
+    fade_out_ms: 10
+    fade_curve: LOG
+generators:
+  DRUM_MACHINE:
+    type: SAMPLER
+    sample_map:
+      - {note: C2, sample: KICK, mpc_mode_keybind: k, gain: 1}
+      - {note: D2, sample: SNARE, mpc_mode_keybind: s, gain: 1}
+      - {note: Eb2, sample: HAT, mpc_mode_keybind: h, gain: 0.7}
+songs:
+  pads:
+    name: MPC Playground
+    tempo: 120
+    beat_per_bar: 4
+    track_config:
+      drums: {generator: DRUM_MACHINE, gain: 0.5}
+    sequences:
+      - name: Empty pattern
+        length: 4B
+        n_repeats: 0
+        tracks:
+          drums: []

@@ -6,6 +6,8 @@
 #include "common/minimidi-rb.h"
 #include "midi/minimidi.h"
 #include "common/minimidi-log.h"
+#include "project/minimidi-sample.h"
+#include "sampler-fixtures.h"
 
 #include <math.h>
 #include <pthread.h>
@@ -1077,10 +1079,336 @@ static void test_songs_and_switching(void)
     MM_Project_free(&project);
 }
 
+static const char *sampler_yaml =
+    "name: Sampler Test\nsample_rate: 8000\nppqn: 96\n"
+    "songs:\n"
+    "  one:\n    name: One\n    tempo: 120\n    beat_per_bar: 4\n"
+    "    track_config:\n      drums: {generator: KIT, gain: 0.5}\n"
+    "      synth: {generator: BLEND, gain: 0.1}\n"
+    "    sequences:\n      - name: test\n        length: 1B\n"
+    "        tracks: {drums: [{midi: pads.mid}]}\n"
+    "  two:\n    name: Two\n    tempo: 150\n    beat_per_bar: 3\n"
+    "    track_config: {drums: {generator: KIT}}\n"
+    "    sequences: [{name: test, length: 1B, tracks: {}}]\n"
+    "generators:\n"
+    "  KIT:\n    type: SAMPLER\n    sample_map:\n"
+    "      - {note: C2, sample: HIT, mpc_mode_keybind: k, gain: 0.5}\n"
+    "      - {note: D2, sample: HIT, mpc_mode_keybind: s}\n"
+    "      - {note: Eb2, sample: PROCESSED, mpc_mode_keybind: h}\n"
+    "  BLEND:\n    sum:\n"
+    "      a: {type: SIN, amplitude: 0.5, freq_multiplier: 1, phase: 0}\n"
+    "      b: {type: SQUARE, amplitude: 0.1, freq_multiplier: 2, phase: 0}\n"
+    "samples:\n  HIT: {sample: hit.wav}\n"
+    "  PROCESSED: {sample: hit.wav, semitones_shift: 12, trim_start_ms: 1, trim_end_ms: 1, "
+    "fade_in_ms: 1, fade_out_ms: 1, fade_curve: EXP}\n";
+
+static void test_sample_processing(void)
+{
+    char path[256];
+    fixture_paths(path, sizeof(path), "process.wav");
+    MM_File_Sample config = {.resolved_sample_path = path};
+    MM_Sample sample;
+    unsigned int formats[][2] = {{1, 8}, {1, 16}, {1, 24}, {1, 32}, {3, 32}, {3, 64}};
+    for (size_t i = 0; i < sizeof(formats) / sizeof(*formats); i++) {
+        CHECK_EQ(sample_fixture(path, formats[i][0], formats[i][1], 2, 80), 0);
+        CHECK_EQ(MM_Sample_load(&sample, &config, 8000), 0);
+        CHECK_EQ(sample.n_frames, 80U);
+        if (sample.frames) for (size_t j = 0; j < sample.n_frames; j++) CHECK_EQ(sample.frames[j], 0.375f);
+        free(sample.frames);
+    }
+    /* Signed samples and interpolation preserve values across zero and trimming. */
+    CHECK_EQ(sample_fixture(path, 1, 16, 1, 8), 0);
+    FILE *ramp = fopen(path, "r+b");
+    CHECK(ramp != NULL);
+    if (ramp) {
+        const int16_t values[] = {-32768, -16384, 0, 16384, 32767, 16384, 0, -16384};
+        CHECK_EQ(fseek(ramp, 54, SEEK_SET), 0);
+        for (size_t i = 0; i < 8; i++) sample_le(ramp, (uint16_t)values[i], 2);
+        fclose(ramp);
+    }
+    config.trim_start_ms = config.trim_end_ms = 0.125;
+    CHECK_EQ(MM_Sample_load(&sample, &config, 16000), 0);
+    CHECK_EQ(sample.n_frames, 12U);
+    if (sample.frames) {
+        CHECK_EQ(sample.frames[0], -0.5f);
+        CHECK_EQ(sample.frames[1], -0.25f);
+        CHECK_EQ(sample.frames[2], 0.0f);
+        CHECK_EQ(sample.frames[3], 0.25f);
+        CHECK_EQ(sample.frames[11], 0.0f);
+    }
+    free(sample.frames);
+    config.semitones_shift = 12;
+    CHECK_EQ(MM_Sample_load(&sample, &config, 8000), 0);
+    CHECK_EQ(sample.n_frames, 3U);
+    if (sample.frames) {
+        CHECK_EQ(sample.frames[0], -0.5f);
+        CHECK_EQ(sample.frames[1], 0.5f);
+        CHECK_EQ(sample.frames[2], 0.5f);
+    }
+    free(sample.frames);
+    config = (MM_File_Sample){.resolved_sample_path = path};
+    CHECK_EQ(sample_fixture(path, 1, 16, 1, 80), 0);
+    config.trim_start_ms = 1;
+    config.trim_end_ms = 2;
+    config.semitones_shift = 12;
+    CHECK_EQ(MM_Sample_load(&sample, &config, 8000), 0);
+    CHECK_EQ(sample.n_frames, 28U);
+    CHECK(sample.frames && sample.frames[0] == 0.5f);
+    free(sample.frames);
+    config.semitones_shift = -12;
+    CHECK_EQ(MM_Sample_load(&sample, &config, 16000), 0);
+    CHECK_EQ(sample.n_frames, 224U);
+    free(sample.frames);
+    config = (MM_File_Sample){.resolved_sample_path = path, .fade_in_ms = 1, .fade_out_ms = 1};
+    double mid[3];
+    for (int curve = MM_FADE_LINEAR; curve <= MM_FADE_EXP; curve++) {
+        config.fade_curve = (MM_FadeCurve)curve;
+        CHECK_EQ(MM_Sample_load(&sample, &config, 8000), 0);
+        CHECK_EQ(sample.n_frames, 80U);
+        CHECK(sample.frames != NULL);
+        if (sample.frames) {
+            CHECK_EQ(sample.frames[0], 0.0f);
+            CHECK_EQ(sample.frames[79], 0.0f);
+            CHECK_EQ(sample.frames[8], 0.5f);
+            CHECK_EQ(sample.frames[71], 0.5f);
+            mid[curve] = sample.frames[3];
+            CHECK(fabs(sample.frames[3] - sample.frames[76]) < 0.00001);
+        } else mid[curve] = 0;
+        free(sample.frames);
+    }
+    CHECK(mid[MM_FADE_LOG] > mid[MM_FADE_LINEAR]);
+    CHECK(mid[MM_FADE_LINEAR] > mid[MM_FADE_EXP]);
+    config.fade_in_ms = config.fade_out_ms = 100000;
+    CHECK_EQ(MM_Sample_load(&sample, &config, 8000), 0);
+    CHECK_EQ(sample.n_frames, 80U);
+    free(sample.frames);
+    config.trim_start_ms = 10;
+    CHECK(MM_Sample_load(&sample, &config, 8000) != 0);
+    config.trim_start_ms = 0;
+    config.resolved_sample_path = "/no/such/sample.wav";
+    CHECK(MM_Sample_load(&sample, &config, 8000) != 0);
+    config.resolved_sample_path = path;
+    CHECK_EQ(write_text(path, "RIFFinvalid"), 0);
+    CHECK(MM_Sample_load(&sample, &config, 8000) != 0);
+    /* Valid header claiming more data than exists must fail, rather than read padding. */
+    CHECK_EQ(sample_fixture(path, 1, 16, 1, 80), 0);
+    CHECK_EQ(truncate(path, 70), 0);
+    CHECK(MM_Sample_load(&sample, &config, 8000) != 0);
+    CHECK_EQ(sample_fixture(path, 3, 32, 1, 8), 0);
+    FILE *stream = fopen(path, "r+b");
+    CHECK(stream != NULL);
+    if (stream) { fseek(stream, 54, SEEK_SET); sample_le(stream, 0x7fc00000, 4); fclose(stream); }
+    CHECK(MM_Sample_load(&sample, &config, 8000) != 0);
+}
+
+static void test_provided_samples(void)
+{
+    const char *paths[] = {"samples/kick.wav", "samples/snare.wav", "samples/hat.wav"};
+    for (size_t i = 0; i < 3; i++) {
+        MM_File_Sample config = {.resolved_sample_path = (char *)paths[i]};
+        MM_Sample original, processed;
+        int result = MM_Sample_load(&original, &config, 44100);
+        CHECK_EQ(result, 0);
+        if (result) continue;
+        CHECK(original.n_frames > 100U);
+        double peak = 0;
+        for (size_t j = 0; j < original.n_frames; j++) peak = fmax(peak, fabs(original.frames[j]));
+        CHECK(peak > 0.001 && peak <= 1);
+        config.semitones_shift = 12;
+        config.fade_in_ms = 2;
+        config.fade_out_ms = 2;
+        config.fade_curve = (MM_FadeCurve)i;
+        result = MM_Sample_load(&processed, &config, 44100);
+        CHECK_EQ(result, 0);
+        if (!result) {
+            CHECK_EQ(processed.n_frames, (original.n_frames + 1) / 2);
+            CHECK_EQ(processed.frames[0], 0.0f);
+            CHECK_EQ(processed.frames[processed.n_frames - 1], 0.0f);
+            free(processed.frames);
+        }
+        free(original.frames);
+    }
+}
+
+static void test_sampler_project(void)
+{
+    char path[256], wav[256], midi[256], copy_path[256];
+    fixture_paths(path, sizeof(path), "sampler.yaml");
+    fixture_paths(wav, sizeof(wav), "hit.wav");
+    fixture_paths(midi, sizeof(midi), "pads.mid");
+    fixture_paths(copy_path, sizeof(copy_path), "sampler-copy.yaml");
+    CHECK_EQ(sample_fixture(wav, 1, 16, 1, 128), 0);
+    /* C2 at zero, D2 at tick one, note-off and unmapped note at tick two. */
+    const uint8_t events[] = {0, 0x90, 36, 100, 1, 0x90, 38, 100,
+                              1, 0x80, 36, 0, 0, 0x90, 60, 100,
+                              1, 0x90, 38, 0, 5, 0xff, 0x2f, 0};
+    const uint8_t *tracks[] = {events};
+    size_t lengths[] = {sizeof(events)};
+    CHECK_EQ(write_smf(midi, 0, 96, tracks, lengths, 1), 0);
+    CHECK_EQ(write_text(path, sampler_yaml), 0);
+    MM_Project project;
+    int status = MM_Project_init(&project, path);
+    CHECK_EQ(status, 0);
+    if (status) return;
+    CHECK_EQ(project.n_samples, 2U);
+    CHECK_EQ(project.samples[1].n_frames, 56U);
+    CHECK_EQ(project.n_wave_tables, 1U);
+    CHECK_EQ(project.tracks_arr[0].n_pads, 3U);
+    CHECK_EQ(project.file->samplers[0].pads[2].note, 39U);
+    CHECK(project.songs[0].tracks_arr[0].pads[0].sample == project.songs[1].tracks_arr[0].pads[0].sample);
+    CHECK(project.songs[0].tracks_arr[0].pads != project.songs[1].tracks_arr[0].pads);
+    CHECK_EQ(MM_Proj_File_write(project.file, copy_path), 0);
+    MM_Project copy;
+    CHECK_EQ(MM_Project_init(&copy, copy_path), 0);
+    CHECK_EQ(copy.file->num_samplers, 1U);
+    CHECK_EQ(copy.file->num_samples, 2U);
+    CHECK_EQ(copy.file->samples[1].fade_curve, MM_FADE_EXP);
+    CHECK_EQ(copy.file->samples[1].trim_start_ms, 1);
+    CHECK_EQ(copy.file->samples[1].trim_end_ms, 1);
+    CHECK_EQ(copy.file->samples[1].semitones_shift, 12);
+    CHECK_EQ(copy.file->samples[1].fade_in_ms, 1);
+    CHECK_EQ(copy.file->samples[1].fade_out_ms, 1);
+    CHECK_EQ(copy.samples[1].n_frames, 56U);
+    CHECK_EQ(copy.file->num_wave_shapes, 1U);
+    CHECK(strcmp(copy.file->samples[0].sample_path, "hit.wav") == 0);
+    CHECK_EQ(copy.tracks_arr[0].pads[0].gain, 0.5);
+    MM_Project_free(&copy);
+    MM_Ring_Buffer *queue = MM_Ring_Buffer__init(64, sizeof(MM_AudioCommand));
+    MM_AudioEngine engine;
+    CHECK_EQ(MM_AudioEngine_init_offline(&engine, &project, queue), 0);
+    float out[256];
+    MM_AudioCommand command = {.cmd_type = MM_CMD_PLAY};
+    CHECK(MM_Ring_Buffer__push(queue, &command));
+    MM_AudioEngine_render(&engine, out, 256);
+    CHECK_EQ(out[0], 0.125f);
+    CHECK_EQ(out[41], 0.125f);
+    CHECK_EQ(out[42], 0.375f);
+    CHECK_EQ(out[100], 0.375f); /* note-off does not truncate one-shot */
+    CHECK_EQ(out[127], 0.375f);
+    CHECK_EQ(out[128], 0.25f);
+    CHECK_EQ(out[169], 0.25f);
+    CHECK_EQ(out[170], 0.0f);
+    /* Seek after the hits' tails must not audition historical note-ons. */
+    command = (MM_AudioCommand){.cmd_type = MM_CMD_SEEK, .sequence = 0, .tick = 6, .play = true};
+    CHECK(MM_Ring_Buffer__push(queue, &command));
+    MM_AudioEngine_render(&engine, out, 1);
+    CHECK_EQ(out[0], 0.0f);
+    /* Seeking into a hit starts partway through it, preserving the original end. */
+    command.tick = 2;
+    CHECK(MM_Ring_Buffer__push(queue, &command));
+    MM_AudioEngine_render(&engine, out, 87);
+    CHECK_EQ(out[0], 0.375f);
+    CHECK_EQ(out[43], 0.375f);
+    CHECK_EQ(out[44], 0.25f);
+    CHECK_EQ(out[85], 0.25f);
+    CHECK_EQ(out[86], 0.0f);
+    command.cmd_type = MM_CMD_STOP;
+    CHECK(MM_Ring_Buffer__push(queue, &command));
+    MM_AudioEngine_render(&engine, out, 1);
+    command = (MM_AudioCommand){.cmd_type = MM_CMD_TRIGGER_SAMPLE, .track = 0, .note = 36};
+    CHECK(MM_Ring_Buffer__push(queue, &command));
+    MM_AudioEngine_render(&engine, out, 64);
+    CHECK_EQ(out[0], 0.125f);
+    CHECK_EQ(out[63], 0.125f);
+    CHECK(!engine.playing && engine.sequence_samples == 0);
+    CHECK(MM_Ring_Buffer__push(queue, &command)); /* Restart same pad. */
+    command.note = 38;
+    CHECK(MM_Ring_Buffer__push(queue, &command));
+    MM_AudioEngine_render(&engine, out, 129);
+    CHECK_EQ(out[127], 0.375f);
+    CHECK_EQ(out[128], 0.0f);
+    /* Live audition mixes with sequenced hits, without advancing paused time. */
+    command = (MM_AudioCommand){.cmd_type = MM_CMD_SEEK, .sequence = 0, .tick = 0, .play = true};
+    CHECK(MM_Ring_Buffer__push(queue, &command));
+    command = (MM_AudioCommand){.cmd_type = MM_CMD_TRIGGER_SAMPLE, .track = 0, .note = 38};
+    CHECK(MM_Ring_Buffer__push(queue, &command));
+    MM_AudioEngine_render(&engine, out, 1);
+    CHECK_EQ(out[0], 0.375f);
+    command.cmd_type = MM_CMD_STOP;
+    CHECK(MM_Ring_Buffer__push(queue, &command));
+    MM_AudioEngine_render(&engine, out, 1);
+    CHECK_EQ(out[0], 0.0f);
+    command.cmd_type = MM_CMD_TRIGGER_SAMPLE;
+    command.track = 99; /* Out-of-range and synth tracks ignore preview commands. */
+    CHECK(MM_Ring_Buffer__push(queue, &command));
+    command.track = 1;
+    CHECK(MM_Ring_Buffer__push(queue, &command));
+    MM_AudioEngine_render(&engine, out, 1);
+    CHECK_EQ(out[0], 0.0f);
+    command.track = 0;
+    CHECK(MM_Ring_Buffer__push(queue, &command));
+    MM_AudioEngine_render(&engine, out, 1);
+    CHECK_EQ(out[0], 0.25f);
+    CHECK_EQ(MM_AudioEngine_select_song(&engine, 1), 0);
+    MM_AudioEngine_render(&engine, out, 1);
+    CHECK_EQ(out[0], 0.0f); /* Switching clears live and sequenced voices. */
+    project.tracks_arr[0].pads[0].gain = 0.25;
+    CHECK_EQ(MM_AudioEngine_select_song(&engine, 0), 0);
+    CHECK_EQ(project.tracks_arr[0].pads[0].gain, 0.5);
+    CHECK_EQ(MM_AudioEngine_select_song(&engine, 1), 0);
+    CHECK_EQ(project.tracks_arr[0].pads[0].gain, 0.25);
+    MM_AudioEngine_destroy(&engine);
+    MM_Ring_Buffer__free(queue);
+    MM_Project_free(&project);
+}
+
+static void test_sampler_rejections(void)
+{
+    const struct { const char *from, *to; } invalid[] = {
+        {"note: D2", "note: C2"}, {"mpc_mode_keybind: s", "mpc_mode_keybind: k"},
+        {"note: Eb2", "note: C10"}, {"note: Eb2", "note: C-2"},
+        {"note: Eb2", "note: H2"}, {"sample: HIT, mpc", "sample: MISSING, mpc"},
+        {"mpc_mode_keybind: k", "mpc_mode_keybind: kk"},
+        {"mpc_mode_keybind: k", "mpc_mode_keybind: ''"},
+        {"mpc_mode_keybind: k", "mpc_mode_keybind: ' '"},
+        {"gain: 0.5}", "gain: 2}"}, {"gain: 0.5}", "gain: .nan}"},
+        {"mpc_mode_keybind: k, gain: 0.5", "mpc_mode_keybind: k, gain: 2"},
+        {"mpc_mode_keybind: k, gain: 0.5", "mpc_mode_keybind: k, gain: .nan"},
+        {"mpc_mode_keybind: k, gain: 0.5", "gain: 0.5"},
+        {"sample: HIT, mpc_mode_keybind: k", "mpc_mode_keybind: k"},
+        {"note: C2, sample: HIT", "sample: HIT"},
+        {"generator: KIT", "generator: UNKNOWN"},
+        {"generator: KIT", "generator: KIT, wave: SIN"},
+        {"type: SAMPLER", "type: SAMPLER\n    amplitude: 1"},
+        {"type: SAMPLER", "type: SAMPLER\n    sum: {}"},
+        {"type: SAMPLER", "type: SAMPLER\n    multiply: {}"},
+        {"type: SAMPLER", "type: SAMPLER\n    type: SAMPLER"},
+        {"{sample: hit.wav}", "{sample: hit.wav, fade_curve: NOPE}"},
+        {"{sample: hit.wav}", "{sample: hit.wav, trim_start_ms: -1}"},
+        {"{sample: hit.wav}", "{sample: hit.wav, semitones_shift: 97}"},
+        {"{sample: hit.wav}", "{sample: hit.wav, fade_in_ms: .inf}"},
+        {"{sample: hit.wav}", "{sample: hit.wav, sample: hit.wav}"},
+        {"{sample: hit.wav}", "{sample: hit.wav, unknown: 0}"},
+        {"{sample: hit.wav}", "{fade_curve: LINEAR}"},
+        {"samples:\n", "wave_shapes: {}\nsamples:\n"},
+        {"  BLEND:\n", "  KIT:\n"},
+    };
+    char path[256];
+    fixture_paths(path, sizeof(path), "invalid-sampler.yaml");
+    for (size_t i = 0; i < sizeof(invalid) / sizeof(*invalid); i++) {
+        const char *where = strstr(sampler_yaml, invalid[i].from);
+        CHECK(where != NULL);
+        if (!where) continue;
+        size_t prefix = (size_t)(where - sampler_yaml);
+        size_t size = strlen(sampler_yaml) + strlen(invalid[i].to) + 1;
+        char *text = malloc(size);
+        CHECK(text != NULL);
+        if (!text) continue;
+        memcpy(text, sampler_yaml, prefix);
+        strcpy(text + prefix, invalid[i].to);
+        strcat(text, where + strlen(invalid[i].from));
+        CHECK_EQ(write_text(path, text), 0);
+        MM_File_Project file;
+        CHECK(MM_Proj_File_read(path, &file) != 0);
+        MM_Proj_File_free(&file);
+        free(text);
+    }
+}
+
 static void test_bundled_projects(void)
 {
     const char *paths[] = {"chiptune_project.yaml", "chiptune_wave_shapes.yaml",
-                           "splash_screen.yaml", "chiptune_songs.yaml"};
+                           "splash_screen.yaml", "chiptune_songs.yaml", "sampler_project.yaml"};
     for (size_t i = 0; i < sizeof(paths) / sizeof(*paths); i++) {
         MM_Project project;
         int result = MM_Project_init(&project, paths[i]);
@@ -1132,6 +1460,10 @@ int main(void)
     test_song_rejections();
     test_songs_and_switching();
     test_bundled_projects();
+    test_sample_processing();
+    test_provided_samples();
+    test_sampler_project();
+    test_sampler_rejections();
     test_tick_conversions();
     test_ring_buffer();
     test_ring_buffer_concurrency();

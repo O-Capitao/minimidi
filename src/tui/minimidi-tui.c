@@ -455,6 +455,7 @@ static void close_dialog(MM_TUI *tui, bool apply)
 
 static void open_wave_dialog(MM_TUI *tui)
 {
+    if (tui->project->tracks_arr[tui->selected_track_index].n_pads) { beep(); return; }
     MM_WaveEditor *draft = calloc(1, sizeof(*draft));
     if (!draft) { beep(); return; }
     MM_WaveEditor *current = tui->waves[tui->selected_track_index];
@@ -535,12 +536,50 @@ static void select_song(MM_TUI *tui)
     resume_audio(tui);
 }
 
+static size_t mpc_columns(const MM_TUI *tui)
+{
+    int width = tui->cols - 4 < 78 ? tui->cols - 4 : 78;
+    return (size_t)(width - 2) / 24 ? (size_t)(width - 2) / 24 : 1;
+}
+
+static void mpc_key(MM_TUI *tui, int key)
+{
+    MM_Track *track = &tui->project->tracks_arr[tui->selected_track_index];
+    size_t columns = mpc_columns(tui);
+    if (key == 27) { close_dialog(tui, false); return; }
+    for (size_t i = 0; i < track->n_pads; i++) {
+        if (key != track->pads[i].file->keybind) continue;
+        MM_AudioCommand command = {.cmd_type = MM_CMD_TRIGGER_SAMPLE,
+            .track = tui->selected_track_index, .note = track->pads[i].file->note};
+        if (!MM_Ring_Buffer__push(tui->cmd_queue, &command)) beep();
+        return;
+    }
+    if (key == KEY_LEFT && tui->mpc_selection) tui->mpc_selection--;
+    else if (key == KEY_RIGHT && tui->mpc_selection + 1 < track->n_pads) tui->mpc_selection++;
+    else if (key == KEY_UP && tui->mpc_selection >= columns) tui->mpc_selection -= columns;
+    else if (key == KEY_DOWN && tui->mpc_selection + columns < track->n_pads) tui->mpc_selection += columns;
+    else if (key == '+' || key == '-' || key == KEY_PPAGE || key == KEY_NPAGE) {
+        MM_SamplerPad *pad = &track->pads[tui->mpc_selection];
+        double db = gain_to_db(pad->gain) + ((key == '+' || key == KEY_PPAGE) ? 1 : -1);
+        double gain = db_to_gain(fmax(MIXER_MIN_GAIN_DB, fmin(MIXER_MAX_GAIN_DB, db)));
+        if (gain != pad->gain && suspend_audio(tui)) {
+            pad->gain = gain;
+            tui->is_dirty = true;
+            resume_audio(tui);
+        }
+    }
+}
+
 static void handle_input(MM_TUI *tui, int key)
 {
     uint64_t bar = (uint64_t)tui->project->ppqn * tui->beats_in_bar;
 
     if (tui->start_screen) {
         tui->start_screen = false;
+        return;
+    }
+    if (tui->dialog == MM_DIALOG_MPC) {
+        mpc_key(tui, key);
         return;
     }
     if (key == 'q') {
@@ -696,6 +735,14 @@ static void handle_input(MM_TUI *tui, int key)
             tui->bpm_editing = true;
             tui->bpm_input_length = 0;
             tui->bpm_input[0] = 0;
+            break;
+        case 'd':
+            if (!tui->is_editing && !tui->mixer_shown
+                && tui->project->tracks_arr[tui->selected_track_index].n_pads) {
+                tui->mpc_selection = 0;
+                tui->dialog = MM_DIALOG_MPC;
+                show_panel(tui->modal_panel);
+            }
             break;
         case 'w':
             open_wave_dialog(tui);
@@ -1133,6 +1180,7 @@ static void render_help(MM_TUI *tui)
         {"m", "Open mixer"},
         {"t", "Set tempo"},
         {"w", "Configure track wave"},
+        {"d (READ sampler)", "Open MPC pads"},
         {"Home", "Cursor to sequence start"},
         {tui->is_editing ? "Esc" : "s", tui->is_editing ? "Return to READ" : "Stop at sequence start"},
         {"q", "Quit"},
@@ -1241,9 +1289,55 @@ static void render_songs(MM_TUI *tui)
     mvwaddnstr(w, height - 2, 2, "Up/Down: select  Enter: open  Esc: cancel", width - 4);
 }
 
+static void render_mpc(MM_TUI *tui)
+{
+    const MM_Track *track = &tui->project->tracks_arr[tui->selected_track_index];
+    size_t columns = mpc_columns(tui);
+    size_t rows = (track->n_pads + columns - 1) / columns;
+    size_t max_rows = (size_t)(tui->rows - 6) / 5;
+    if (!max_rows) max_rows = 1;
+    if (rows > max_rows) rows = max_rows;
+    resize_dialog(tui, 78, (int)rows * 5 + 4);
+    WINDOW *w = tui->modal_win;
+    int width = getmaxx(w);
+    int cell_width = (width - 2) / (int)columns;
+    size_t visible = rows * columns;
+    size_t start = (tui->mpc_selection / visible) * visible;
+    werase(w);
+    box(w, 0, 0);
+    mvwprintw(w, 0, 2, " MPC %zu/%zu ", tui->mpc_selection + 1, track->n_pads);
+    for (size_t slot = 0; slot < visible && start + slot < track->n_pads; slot++) {
+        size_t index = start + slot;
+        const MM_SamplerPad *pad = &track->pads[index];
+        const char *path = pad->sample->file->sample_path;
+        const char *filename = strrchr(path, '/');
+        filename = filename ? filename + 1 : path;
+        int y = 1 + (int)(slot / columns) * 5;
+        int x = 1 + (int)(slot % columns) * cell_width;
+        if (index == tui->mpc_selection) wattron(w, A_REVERSE);
+        mvwhline(w, y, x, ACS_HLINE, cell_width);
+        mvwhline(w, y + 4, x, ACS_HLINE, cell_width);
+        mvwvline(w, y, x, ACS_VLINE, 5);
+        mvwvline(w, y, x + cell_width - 1, ACS_VLINE, 5);
+        mvwaddch(w, y, x, ACS_ULCORNER);
+        mvwaddch(w, y, x + cell_width - 1, ACS_URCORNER);
+        mvwaddch(w, y + 4, x, ACS_LLCORNER);
+        mvwaddch(w, y + 4, x + cell_width - 1, ACS_LRCORNER);
+        mvwaddnstr(w, y + 1, x + 2, filename, cell_width - 4);
+        mvwprintw(w, y + 2, x + 2, "Key: %c", pad->file->keybind);
+        mvwprintw(w, y + 3, x + 2, "Gain: %+.1f dB", gain_to_db(pad->gain));
+        if (index == tui->mpc_selection) wattroff(w, A_REVERSE);
+    }
+    mvwaddnstr(w, getmaxy(w) - 2, 2, "Arrows: focus  +/- or PgUp/Dn: gain  Esc: close", width - 4);
+}
+
 static void render_dialog(MM_TUI *tui)
 {
     if (!tui->dialog) return;
+    if (tui->dialog == MM_DIALOG_MPC) {
+        render_mpc(tui);
+        return;
+    }
     if (tui->dialog == MM_DIALOG_HELP) {
         render_help(tui);
         return;

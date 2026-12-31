@@ -1,7 +1,7 @@
 name: "Retro Splash Fanfare"
 sample_rate: 44000
 ppqn: 480
-wave_shapes:
+generators:
   FANFARE_LEAD:
     sum:
       bright_fundamental:
@@ -55,13 +55,13 @@ songs:
     beat_per_bar: 4
     track_config:
       lead:
-        wave: FANFARE_LEAD
+        generator: FANFARE_LEAD
         gain: 0.38
       bass:
-        wave: PULSE_BASS
+        generator: PULSE_BASS
         gain: 0.34
       arpeggio:
-        wave: BELL_ARPEGGIO
+        generator: BELL_ARPEGGIO
         gain: 0.22
     sequences:
       - name: "opening"

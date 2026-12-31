@@ -8,13 +8,13 @@ songs:
     beat_per_bar: 4
     track_config:
       bass:
-        wave: SQUARE
+        generator: SQUARE
         gain: 0.58
       lead_one:
-        wave: SQUARE
+        generator: SQUARE
         gain: 0.32
       lead_two:
-        wave: TRIANGLE
+        generator: TRIANGLE
         gain: 0.28
     sequences:
       - name: "intro"

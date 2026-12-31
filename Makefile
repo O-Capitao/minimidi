@@ -11,7 +11,7 @@ DEPFLAGS = -MMD -MP
 LDLIBS += $(if $(PKG_LIBS),$(PKG_LIBS),-lncursesw -lpanelw -lportaudio -lyaml) -lm
 
 LIB_SOURCES = src/midi/minimidi.c src/project/minimidi-proj-file.c \
-	src/project/minimidi-proj.c src/audio/minimidi-audio.c \
+	src/project/minimidi-proj.c src/project/minimidi-sample.c src/audio/minimidi-audio.c \
 	src/common/minimidi-rb.c src/common/minimidi-log.c
 SOURCES = src/main.c $(LIB_SOURCES) src/tui/minimidi-tui.c src/tui/minimidi-edit.c src/tui/minimidi-wave.c
 OBJS = $(SOURCES:.c=.o)
@@ -23,7 +23,7 @@ TUI_TEST_OUTPUT = tests/test_tui
 TUI_TEST_SOURCES = tests/test_tui.c $(LIB_SOURCES) src/tui/minimidi-tui.c \
 	src/tui/minimidi-edit.c src/tui/minimidi-wave.c
 LOCKFREE_CHECK = tests/lockfree-check
-HEADERS = $(wildcard src/*/*.h)
+HEADERS = $(wildcard src/*/*.h) $(wildcard tests/*.h)
 
 .PHONY: compile clean test sanitize lockfree-check
 

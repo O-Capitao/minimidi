@@ -16,12 +16,26 @@ typedef struct MM_Mid_Map_Entry {
     UT_hash_handle hh;
 } MM_Mid_Map_Entry;
 
+typedef struct MM_Sample {
+    const MM_File_Sample *file; /* borrowed */
+    float *frames;             /* owned processed mono samples */
+    size_t n_frames;
+} MM_Sample;
+
+typedef struct MM_SamplerPad {
+    const MM_File_SampleMap *file; /* borrowed */
+    const MM_Sample *sample;      /* borrowed project buffer */
+    double gain;                 /* session value; edit with callback suspended */
+} MM_SamplerPad;
+
 typedef struct MM_Track {
     MM_File_TrackConfig *config_file;
     const char *name;
     MM_WaveType wave;
     const struct MM_Wavetable *wavetable;
     double gain;
+    MM_SamplerPad *pads; /* owned per-track session settings */
+    size_t n_pads; /* nonzero identifies a sampler track */
 } MM_Track;
 
 #define MM_WAVETABLE_SIZE 2048
@@ -75,6 +89,8 @@ typedef struct MM_Project {
     size_t n_sequences;
     MM_Track *tracks_arr;
     size_t n_tracks;
+    MM_Sample *samples;
+    size_t n_samples;
     MM_Wavetable *wave_tables;
     size_t n_wave_tables;
 } MM_Project;
