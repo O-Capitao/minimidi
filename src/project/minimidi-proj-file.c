@@ -14,6 +14,8 @@
 
 
 static int grow(void **array, size_t *count, size_t item_size);
+static char *resolve_path(const char *project_path, const char *midi_path);
+static int parse_sampler(yaml_document_t *, yaml_node_t *, MM_File_Project *, const char *, const char *);
 
 const char *mm_wave_to_str(MM_WaveType type)
 {
@@ -191,16 +193,40 @@ static MM_File_WaveShape *find_shape(MM_File_Project *project, const char *name)
     return NULL;
 }
 
-static int parse_wave_shapes(yaml_document_t *document, yaml_node_t *mapping,
+static bool sampler_name(const MM_File_Project *project, const char *name)
+{
+    for (size_t i = 0; i < project->num_samplers; i++)
+        if (strcmp(project->samplers[i].name, name) == 0) return true;
+    return false;
+}
+
+static int parse_generators(yaml_document_t *document, yaml_node_t *mapping,
                              MM_File_Project *project, const char *path)
 {
     yaml_node_pair_t *pair;
-    if (!mapping || mapping->type != YAML_MAPPING_NODE) return fail(path, "wave_shapes must be a mapping");
+    if (!mapping || mapping->type != YAML_MAPPING_NODE) return fail(path, "generators must be a mapping");
     for (pair = mapping->data.mapping.pairs.start; pair < mapping->data.mapping.pairs.top; pair++) {
         const char *name = scalar(yaml_document_get_node(document, pair->key));
         MM_File_WaveShape *shape;
-        if (!name || !*name || mm_wave_from_str(name, &(MM_WaveType){0}) || find_shape(project, name))
-            return fail(path, "invalid or duplicate wave shape name");
+        if (!name || !*name || mm_wave_from_str(name, &(MM_WaveType){0}) || find_shape(project, name) || sampler_name(project, name))
+            return fail(path, "invalid or duplicate generator name");
+        yaml_node_t *definition = yaml_document_get_node(document, pair->value);
+        bool is_sampler = false;
+        if (definition && definition->type == YAML_MAPPING_NODE) {
+            for (yaml_node_pair_t *field = definition->data.mapping.pairs.start;
+                 field < definition->data.mapping.pairs.top; field++) {
+                const char *key = scalar(yaml_document_get_node(document, field->key));
+                const char *type = scalar(yaml_document_get_node(document, field->value));
+                if (key && type && strcmp(key, "type") == 0 && strcmp(type, "SAMPLER") == 0) {
+                    is_sampler = true;
+                    break;
+                }
+            }
+        }
+        if (is_sampler) {
+            if (parse_sampler(document, definition, project, name, path) != 0) return -1;
+            continue;
+        }
         if (grow((void **)&project->wave_shapes, &project->num_wave_shapes, sizeof(*shape)) != 0)
             return fail(path, "out of memory");
         shape = &project->wave_shapes[project->num_wave_shapes - 1];
@@ -310,21 +336,171 @@ static char *resolve_path(const char *project_path, const char *midi_path)
     return result;
 }
 
-static MM_File_TrackConfig *find_config(MM_File_Project *project, const char *name)
+static MM_File_Sample *find_sample(MM_File_Project *project, const char *name)
+{
+    for (size_t i = 0; i < project->num_samples; i++)
+        if (strcmp(project->samples[i].name, name) == 0) return &project->samples[i];
+    return NULL;
+}
+
+static int parse_samples(yaml_document_t *document, yaml_node_t *mapping,
+                         MM_File_Project *project, const char *path)
+{
+    if (!mapping || mapping->type != YAML_MAPPING_NODE) return fail(path, "samples must be a mapping");
+    for (yaml_node_pair_t *pair = mapping->data.mapping.pairs.start;
+         pair < mapping->data.mapping.pairs.top; pair++) {
+        const char *name = scalar(yaml_document_get_node(document, pair->key));
+        yaml_node_t *value = yaml_document_get_node(document, pair->value);
+        if (!name || !*name || find_sample(project, name) || !value || value->type != YAML_MAPPING_NODE)
+            return fail(path, "invalid or duplicate sample definition");
+        if (grow((void **)&project->samples, &project->num_samples, sizeof(*project->samples)))
+            return fail(path, "out of memory");
+        MM_File_Sample *sample = &project->samples[project->num_samples - 1];
+        sample->name = strdup(name);
+        if (!sample->name) return fail(path, "out of memory");
+        unsigned int seen = 0;
+        for (yaml_node_pair_t *field = value->data.mapping.pairs.start;
+             field < value->data.mapping.pairs.top; field++) {
+            const char *key = scalar(yaml_document_get_node(document, field->key));
+            yaml_node_t *node = yaml_document_get_node(document, field->value);
+            unsigned int bit;
+            double *number = NULL;
+            if (!key) return fail(path, "sample keys must be scalars");
+            if (strcmp(key, "sample") == 0) bit = 1;
+            else if (strcmp(key, "semitones_shift") == 0) { bit = 2; number = &sample->semitones_shift; }
+            else if (strcmp(key, "trim_start_ms") == 0) { bit = 4; number = &sample->trim_start_ms; }
+            else if (strcmp(key, "trim_end_ms") == 0) { bit = 8; number = &sample->trim_end_ms; }
+            else if (strcmp(key, "fade_in_ms") == 0) { bit = 16; number = &sample->fade_in_ms; }
+            else if (strcmp(key, "fade_out_ms") == 0) { bit = 32; number = &sample->fade_out_ms; }
+            else if (strcmp(key, "fade_curve") == 0) bit = 64;
+            else return fail(path, "unknown sample property");
+            if (seen & bit) return fail(path, "duplicate sample property");
+            seen |= bit;
+            if (number) {
+                if (parse_gain(node, number) || (bit == 2 ? fabs(*number) > 96 : *number < 0))
+                    return fail(path, "invalid sample processing parameter");
+            } else if (bit == 1) {
+                sample->sample_path = duplicate_scalar(node);
+                if (!sample->sample_path || !*sample->sample_path) return fail(path, "sample path required");
+            } else {
+                const char *curve = scalar(node);
+                if (!curve) return fail(path, "invalid fade curve");
+                if (strcmp(curve, "LINEAR") == 0) sample->fade_curve = MM_FADE_LINEAR;
+                else if (strcmp(curve, "LOG") == 0) sample->fade_curve = MM_FADE_LOG;
+                else if (strcmp(curve, "EXP") == 0) sample->fade_curve = MM_FADE_EXP;
+                else return fail(path, "invalid fade curve");
+            }
+        }
+        if (!(seen & 1)) return fail(path, "sample path required");
+        sample->resolved_sample_path = resolve_path(project->filepath, sample->sample_path);
+        if (!sample->resolved_sample_path) return fail(path, "out of memory");
+    }
+    return 0;
+}
+
+static int parse_note(const char *text, uint8_t *note)
+{
+    static const int offsets[] = {9, 11, 0, 2, 4, 5, 7};
+    if (!text || text[0] < 'A' || text[0] > 'G') return -1;
+    int pitch = offsets[text[0] - 'A'];
+    const char *cursor = text + 1;
+    if (*cursor == '#') { pitch++; cursor++; }
+    else if (*cursor == 'b') { pitch--; cursor++; }
+    if (!isdigit((unsigned char)*cursor) && !(*cursor == '-' && isdigit((unsigned char)cursor[1]))) return -1;
+    char *end;
+    errno = 0;
+    long octave = strtol(cursor, &end, 10);
+    if (errno || *end || octave < -1 || octave > 9) return -1;
+    long result = (octave + 1) * 12 + pitch;
+    if (result < 0 || result > 127) return -1;
+    *note = (uint8_t)result;
+    return 0;
+}
+
+static int parse_sampler(yaml_document_t *document, yaml_node_t *mapping,
+                         MM_File_Project *project, const char *name, const char *path)
+{
+    if (grow((void **)&project->samplers, &project->num_samplers, sizeof(*project->samplers)))
+        return fail(path, "out of memory");
+    MM_File_Sampler *sampler = &project->samplers[project->num_samplers - 1];
+    sampler->name = strdup(name);
+    if (!sampler->name) return fail(path, "out of memory");
+    unsigned int seen = 0;
+    for (yaml_node_pair_t *field = mapping->data.mapping.pairs.start;
+         field < mapping->data.mapping.pairs.top; field++) {
+        const char *key = scalar(yaml_document_get_node(document, field->key));
+        yaml_node_t *node = yaml_document_get_node(document, field->value);
+        if (key && strcmp(key, "type") == 0 && !(seen & 1)) {
+            const char *type = scalar(node);
+            if (!type || strcmp(type, "SAMPLER") != 0) return fail(path, "invalid sampler type");
+            seen |= 1;
+            continue;
+        }
+        if (!key || strcmp(key, "sample_map") != 0 || (seen & 2)
+            || !node || node->type != YAML_SEQUENCE_NODE) return fail(path, "invalid sampler property");
+        seen |= 2;
+        for (yaml_node_item_t *item = node->data.sequence.items.start;
+             item < node->data.sequence.items.top; item++) {
+            yaml_node_t *entry = yaml_document_get_node(document, *item);
+            if (!entry || entry->type != YAML_MAPPING_NODE || sampler->n_pads == 128)
+                return fail(path, "invalid sampler pad");
+            if (grow((void **)&sampler->pads, &sampler->n_pads, sizeof(*sampler->pads)))
+                return fail(path, "out of memory");
+            MM_File_SampleMap *pad = &sampler->pads[sampler->n_pads - 1];
+            pad->gain = 1;
+            unsigned int fields = 0;
+            for (yaml_node_pair_t *prop = entry->data.mapping.pairs.start;
+                 prop < entry->data.mapping.pairs.top; prop++) {
+                const char *label = scalar(yaml_document_get_node(document, prop->key));
+                yaml_node_t *value = yaml_document_get_node(document, prop->value);
+                const char *text = scalar(value);
+                unsigned int bit;
+                if (!label) return fail(path, "invalid pad property");
+                if (strcmp(label, "note") == 0) bit = 1;
+                else if (strcmp(label, "sample") == 0) bit = 2;
+                else if (strcmp(label, "mpc_mode_keybind") == 0) bit = 4;
+                else if (strcmp(label, "gain") == 0) bit = 8;
+                else return fail(path, "unknown pad property");
+                if (fields & bit) return fail(path, "duplicate pad property");
+                fields |= bit;
+                if (bit == 1) {
+                    if (parse_note(text, &pad->note)) return fail(path, "invalid MIDI note (use C4 = 60)");
+                } else if (bit == 2) {
+                    if (!text || !find_sample(project, text)) return fail(path, "unknown pad sample");
+                    pad->sample_name = strdup(text);
+                    if (!pad->sample_name) return fail(path, "out of memory");
+                } else if (bit == 4) {
+                    if (!text || strlen(text) != 1 || text[0] < 33 || text[0] > 126)
+                        return fail(path, "pad binding must be one printable ASCII character");
+                    pad->keybind = text[0];
+                } else if (parse_gain(value, &pad->gain) || pad->gain < 0 || pad->gain > 1)
+                    return fail(path, "pad gain must be between 0 and 1");
+            }
+            if ((fields & 7) != 7) return fail(path, "pad requires note, sample, and mpc_mode_keybind");
+            for (size_t i = 0; i + 1 < sampler->n_pads; i++)
+                if (sampler->pads[i].note == pad->note || sampler->pads[i].keybind == pad->keybind)
+                    return fail(path, "duplicate sampler note or binding");
+        }
+    }
+    if (seen != 3 || !sampler->n_pads) return fail(path, "sampler requires a nonempty sample_map");
+    return 0;
+}
+
+static MM_File_TrackConfig *find_config(MM_File_Song *song, const char *name)
 {
     size_t i;
-    for (i = 0; i < project->num_track_configs; i++)
-        if (strcmp(project->track_configs[i].name, name) == 0)
-            return &project->track_configs[i];
+    for (i = 0; i < song->num_track_configs; i++)
+        if (strcmp(song->track_configs[i].name, name) == 0)
+            return &song->track_configs[i];
     return NULL;
 }
 
 static int parse_track_configs(yaml_document_t *document, yaml_node_t *mapping,
-                               MM_File_Project *project, const char *path)
+                               MM_File_Song *song, const char *path)
 {
     yaml_node_pair_t *pair;
     if (!mapping || mapping->type != YAML_MAPPING_NODE)
-        return fail(path, "track-config must be a mapping");
+        return fail(path, "track_config must be a mapping");
     for (pair = mapping->data.mapping.pairs.start;
          pair < mapping->data.mapping.pairs.top; pair++) {
         const char *name = scalar(yaml_document_get_node(document, pair->key));
@@ -333,21 +509,21 @@ static int parse_track_configs(yaml_document_t *document, yaml_node_t *mapping,
         yaml_node_pair_t *field;
         bool saw_wave = false, saw_gain = false;
         if (!name || !*name || !value || value->type != YAML_MAPPING_NODE)
-            return fail(path, "each track-config entry must be a named mapping");
-        if (find_config(project, name)) return fail(path, "duplicate track name");
-        if (project->num_track_configs >= MM_MAX_TRACKS)
-            return fail(path, "project exceeds the four-track limit");
-        if (grow((void **)&project->track_configs, &project->num_track_configs,
-                 sizeof(*project->track_configs)) != 0) return fail(path, "out of memory");
-        config = &project->track_configs[project->num_track_configs - 1];
+            return fail(path, "each track_config entry must be a named mapping");
+        if (find_config(song, name)) return fail(path, "duplicate track name");
+        if (song->num_track_configs >= MM_MAX_TRACKS)
+            return fail(path, "song exceeds the four-track limit");
+        if (grow((void **)&song->track_configs, &song->num_track_configs,
+                 sizeof(*song->track_configs)) != 0) return fail(path, "out of memory");
+        config = &song->track_configs[song->num_track_configs - 1];
         config->name = strdup(name);
         if (!config->name) return fail(path, "out of memory");
         for (field = value->data.mapping.pairs.start;
              field < value->data.mapping.pairs.top; field++) {
             const char *key = scalar(yaml_document_get_node(document, field->key));
             yaml_node_t *node = yaml_document_get_node(document, field->value);
-            if (!key) return fail(path, "track-config keys must be scalars");
-            if (strcmp(key, "wave") == 0) {
+            if (!key) return fail(path, "track_config keys must be scalars");
+            if (strcmp(key, "generator") == 0 || strcmp(key, "wave") == 0 || strcmp(key, "wave_type") == 0) {
                 const char *wave = scalar(node);
                 if (saw_wave || !wave || !*wave)
                     return fail(path, "invalid or duplicate track wave");
@@ -361,7 +537,7 @@ static int parse_track_configs(yaml_document_t *document, yaml_node_t *mapping,
                     || config->gain < 0.0 || config->gain > 1.0)
                     return fail(path, "track gain must be between 0 and 1");
                 saw_gain = true;
-            } else return fail(path, "unknown track-config property");
+            } else return fail(path, "unknown track_config property");
         }
         if (!saw_wave) config->wave = MM_WAVE_SQUARE;
         if (!saw_gain) config->gain = 1.0;
@@ -371,7 +547,7 @@ static int parse_track_configs(yaml_document_t *document, yaml_node_t *mapping,
 
 static int parse_assignment(yaml_document_t *document, yaml_node_t *mapping,
                             MM_File_Sequence_Track *track,
-                            MM_File_Project *project, const char *path)
+                            MM_File_Project *project, MM_File_Song *song, const char *path)
 {
     MM_File_Sequence_Track_Midi_Assignment *assignment;
     yaml_node_pair_t *field;
@@ -407,12 +583,12 @@ static int parse_assignment(yaml_document_t *document, yaml_node_t *mapping,
     }
     if (!saw_midi) return fail(path, "assignment midi is required");
     if (!assignment->start && !(assignment->start = strdup("0"))) return fail(path, "out of memory");
-    if (MM_Proj_File_parse_time(assignment->start, project->beat_per_bar,
+    if (MM_Proj_File_parse_time(assignment->start, song->beat_per_bar,
                                 project->ppqn, &assignment->start_ticks,
                                 &assignment->start_beats) != 0)
         return fail(path, "invalid assignment start");
     if (assignment->has_length
-        && (MM_Proj_File_parse_time(assignment->length, project->beat_per_bar,
+        && (MM_Proj_File_parse_time(assignment->length, song->beat_per_bar,
                                     project->ppqn, &assignment->length_ticks,
                                     &assignment->length_beats) != 0
             || assignment->length_ticks == 0))
@@ -424,7 +600,7 @@ static int parse_assignment(yaml_document_t *document, yaml_node_t *mapping,
 
 static int parse_sequence_tracks(yaml_document_t *document, yaml_node_t *mapping,
                                  MM_File_Sequence *sequence,
-                                 MM_File_Project *project, const char *path)
+                                 MM_File_Project *project, MM_File_Song *song, const char *path)
 {
     yaml_node_pair_t *pair;
     if (!mapping || mapping->type != YAML_MAPPING_NODE)
@@ -445,20 +621,20 @@ static int parse_sequence_tracks(yaml_document_t *document, yaml_node_t *mapping
                  sizeof(*sequence->tracks)) != 0) return fail(path, "out of memory");
         track = &sequence->tracks[sequence->num_tracks - 1];
         track->track_name = strdup(name);
-        track->config = find_config(project, name);
+        track->config = find_config(song, name);
         if (!track->track_name || !track->config)
             return fail(path, "sequence references an unknown track");
         for (item = items->data.sequence.items.start;
              item < items->data.sequence.items.top; item++)
             if (parse_assignment(document, yaml_document_get_node(document, *item),
-                                 track, project, path) != 0) return -1;
+                                 track, project, song, path) != 0) return -1;
 
     }
     return 0;
 }
 
 static int parse_sequences(yaml_document_t *document, yaml_node_t *items,
-                           MM_File_Project *project, const char *path)
+                           MM_File_Project *project, MM_File_Song *song, const char *path)
 {
     yaml_node_item_t *item;
     if (!items || items->type != YAML_SEQUENCE_NODE)
@@ -471,9 +647,9 @@ static int parse_sequences(yaml_document_t *document, yaml_node_t *items,
         bool saw_name = false, saw_length = false, saw_repeats = false, saw_tracks = false;
         if (!mapping || mapping->type != YAML_MAPPING_NODE)
             return fail(path, "each sequence must be a mapping");
-        if (grow((void **)&project->sequences, &project->num_sequences,
-                 sizeof(*project->sequences)) != 0) return fail(path, "out of memory");
-        sequence = &project->sequences[project->num_sequences - 1];
+        if (grow((void **)&song->sequences, &song->num_sequences,
+                 sizeof(*song->sequences)) != 0) return fail(path, "out of memory");
+        sequence = &song->sequences[song->num_sequences - 1];
         sequence->n_repeats = 1;
         for (field = mapping->data.mapping.pairs.start;
              field < mapping->data.mapping.pairs.top; field++) {
@@ -494,7 +670,7 @@ static int parse_sequences(yaml_document_t *document, yaml_node_t *items,
                 saw_repeats = true;
             } else if (strcmp(key, "tracks") == 0) {
                 if (saw_tracks || parse_sequence_tracks(document, node, sequence,
-                                                        project, path) != 0) return -1;
+                                                        project, song, path) != 0) return -1;
                 saw_tracks = true;
             } else return fail(path, "unknown sequence property");
         }
@@ -502,11 +678,11 @@ static int parse_sequences(yaml_document_t *document, yaml_node_t *items,
             return fail(path, "sequence requires name, length, and tracks");
         {
             size_t previous;
-            for (previous = 0; previous + 1 < project->num_sequences; previous++)
-                if (strcmp(project->sequences[previous].name, sequence->name) == 0)
+            for (previous = 0; previous + 1 < song->num_sequences; previous++)
+                if (strcmp(song->sequences[previous].name, sequence->name) == 0)
                     return fail(path, "duplicate sequence name");
         }
-        if (MM_Proj_File_parse_time(sequence->length, project->beat_per_bar,
+        if (MM_Proj_File_parse_time(sequence->length, song->beat_per_bar,
                                     project->ppqn, &sequence->length_ticks,
                                     &sequence->length_beats) != 0
             || sequence->length_ticks == 0)
@@ -515,13 +691,76 @@ static int parse_sequences(yaml_document_t *document, yaml_node_t *items,
     return 0;
 }
 
+static int parse_songs(yaml_document_t *document, yaml_node_t *mapping,
+                       MM_File_Project *project, const char *path)
+{
+    yaml_node_pair_t *pair;
+    if (!mapping || mapping->type != YAML_MAPPING_NODE)
+        return fail(path, "songs must be a nonempty mapping");
+    for (pair = mapping->data.mapping.pairs.start;
+         pair < mapping->data.mapping.pairs.top; pair++) {
+        const char *id = scalar(yaml_document_get_node(document, pair->key));
+        yaml_node_t *node = yaml_document_get_node(document, pair->value);
+        yaml_node_t *configs = NULL, *sequences = NULL;
+        yaml_node_pair_t *field;
+        MM_File_Song *song;
+        unsigned int seen = 0;
+        if (!id || !*id || !node || node->type != YAML_MAPPING_NODE)
+            return fail(path, "each song must be a named mapping");
+        for (size_t i = 0; i < project->num_songs; i++)
+            if (strcmp(project->songs[i].id, id) == 0)
+                return fail(path, "duplicate song ID");
+        if (grow((void **)&project->songs, &project->num_songs,
+                 sizeof(*project->songs)) != 0) return fail(path, "out of memory");
+        song = &project->songs[project->num_songs - 1];
+        song->id = strdup(id);
+        if (!song->id) return fail(path, "out of memory");
+        for (field = node->data.mapping.pairs.start;
+             field < node->data.mapping.pairs.top; field++) {
+            const char *key = scalar(yaml_document_get_node(document, field->key));
+            yaml_node_t *value = yaml_document_get_node(document, field->value);
+            unsigned int bit;
+            if (!key) return fail(path, "song keys must be scalars");
+            if (strcmp(key, "name") == 0) bit = 1u << 0;
+            else if (strcmp(key, "tempo") == 0) bit = 1u << 1;
+            else if (strcmp(key, "beat_per_bar") == 0) bit = 1u << 2;
+            else if (strcmp(key, "track_config") == 0) bit = 1u << 3;
+            else if (strcmp(key, "sequences") == 0) bit = 1u << 4;
+            else return fail(path, "unknown song property");
+            if (seen & bit) return fail(path, "duplicate song property");
+            seen |= bit;
+            if (bit == (1u << 0)) song->name = duplicate_scalar(value);
+            else if (bit == (1u << 1) && parse_uint(value, &song->tempo) != 0)
+                return fail(path, "invalid song tempo");
+            else if (bit == (1u << 2) && parse_uint(value, &song->beat_per_bar) != 0)
+                return fail(path, "invalid song beat_per_bar");
+            else if (bit == (1u << 3)) configs = value;
+            else if (bit == (1u << 4)) sequences = value;
+        }
+        if (seen != 0x1f || !song->name || !*song->name)
+            return fail(path, "song requires name, tempo, beat_per_bar, track_config, and sequences");
+        if (!song->tempo || song->tempo > 500 || !song->beat_per_bar || song->beat_per_bar > 32)
+            return fail(path, "song tempo/time signature is out of range");
+        if (parse_track_configs(document, configs, song, path) != 0
+            || parse_sequences(document, sequences, project, song, path) != 0) return -1;
+        if (!song->num_track_configs || !song->num_sequences)
+            return fail(path, "song requires at least one track and sequence");
+        for (size_t i = 0; i < song->num_track_configs; i++) {
+            const char *name = song->track_configs[i].wave_name;
+            if (name && !find_shape(project, name) && !sampler_name(project, name))
+                return fail(path, "track references an undefined generator");
+        }
+    }
+    return project->num_songs ? 0 : fail(path, "songs must not be empty");
+}
+
 int MM_Proj_File_read(const char *filepath, MM_File_Project *project)
 {
     FILE *stream = NULL;
     yaml_parser_t parser;
     yaml_document_t document;
     yaml_node_t *root;
-    yaml_node_t *track_configs_node = NULL, *sequences_node = NULL, *wave_shapes_node = NULL;
+    yaml_node_t *songs_node = NULL, *generators_node = NULL, *samples_node = NULL;
     yaml_node_pair_t *pair;
     bool parser_ready = false, document_ready = false;
     unsigned int seen = 0;
@@ -550,49 +789,32 @@ int MM_Proj_File_read(const char *filepath, MM_File_Project *project)
         unsigned int bit;
         if (!key) { fail(filepath, "project keys must be scalars"); goto done; }
         if (strcmp(key, "name") == 0) bit = 1u << 0;
-        else if (strcmp(key, "tempo") == 0) bit = 1u << 1;
-        else if (strcmp(key, "sample_rate") == 0) bit = 1u << 2;
-        else if (strcmp(key, "ppqn") == 0) bit = 1u << 3;
-        else if (strcmp(key, "beat_per_bar") == 0) bit = 1u << 4;
-        else if (strcmp(key, "track-config") == 0) bit = 1u << 5;
-        else if (strcmp(key, "sequence") == 0) bit = 1u << 6;
-        else if (strcmp(key, "wave_shapes") == 0) bit = 1u << 7;
+        else if (strcmp(key, "sample_rate") == 0) bit = 1u << 1;
+        else if (strcmp(key, "ppqn") == 0) bit = 1u << 2;
+        else if (strcmp(key, "songs") == 0) bit = 1u << 3;
+        else if (strcmp(key, "wave_shapes") == 0 || strcmp(key, "generators") == 0) bit = 1u << 4;
+        else if (strcmp(key, "samples") == 0) bit = 1u << 5;
         else { fail(filepath, "unknown project property"); goto done; }
         if (seen & bit) { fail(filepath, "duplicate project property"); goto done; }
         seen |= bit;
         if (bit == (1u << 0)) project->name = duplicate_scalar(node);
-        else if (bit == (1u << 1) && parse_uint(node, &project->tempo) != 0) goto invalid_scalar;
-        else if (bit == (1u << 2) && parse_uint(node, &project->sample_rate) != 0) goto invalid_scalar;
-        else if (bit == (1u << 3) && parse_uint(node, &project->ppqn) != 0) goto invalid_scalar;
-        else if (bit == (1u << 4) && parse_uint(node, &project->beat_per_bar) != 0) goto invalid_scalar;
-        else if (bit == (1u << 5)) track_configs_node = node;
-        else if (bit == (1u << 6)) sequences_node = node;
-        else if (bit == (1u << 7)) wave_shapes_node = node;
+        else if (bit == (1u << 1) && parse_uint(node, &project->sample_rate) != 0) goto invalid_scalar;
+        else if (bit == (1u << 2) && parse_uint(node, &project->ppqn) != 0) goto invalid_scalar;
+        else if (bit == (1u << 3)) songs_node = node;
+        else if (bit == (1u << 4)) generators_node = node;
+        else if (bit == (1u << 5)) samples_node = node;
         continue;
 invalid_scalar:
         fail(filepath, "invalid numeric project property"); goto done;
     }
-    if ((seen & 0x7f) != 0x7f || !project->name || !*project->name)
-        { fail(filepath, "all project fields are required"); goto done; }
-    if (project->tempo == 0 || project->tempo > 500 || project->sample_rate < 8000
-        || project->sample_rate > 384000 || project->ppqn == 0 || project->ppqn > 32767
-        || project->beat_per_bar == 0 || project->beat_per_bar > 32)
-        { fail(filepath, "project tempo/rate/PPQN/time signature is out of range"); goto done; }
-    if ((wave_shapes_node && parse_wave_shapes(&document, wave_shapes_node, project, filepath) != 0)
-        || parse_track_configs(&document, track_configs_node, project, filepath) != 0
-        || project->num_track_configs == 0
-        || parse_sequences(&document, sequences_node, project, filepath) != 0
-        || project->num_sequences == 0) goto done;
-    {
-        size_t i;
-        for (i = 0; i < project->num_track_configs; i++) {
-            char *name = project->track_configs[i].wave_name;
-            if (name && !find_shape(project, name)) {
-                fail(filepath, "track references an undefined wave shape");
-                goto done;
-            }
-        }
-    }
+    if ((seen & 0x0f) != 0x0f || !project->name || !*project->name)
+        { fail(filepath, "name, sample_rate, ppqn, and songs are required"); goto done; }
+    if (project->sample_rate < 8000 || project->sample_rate > 384000
+        || project->ppqn == 0 || project->ppqn > 32767)
+        { fail(filepath, "project rate/PPQN is out of range"); goto done; }
+    if ((samples_node && parse_samples(&document, samples_node, project, filepath) != 0)
+        || (generators_node && parse_generators(&document, generators_node, project, filepath) != 0)
+        || parse_songs(&document, songs_node, project, filepath) != 0) goto done;
     result = 0;
 
 done:
@@ -603,24 +825,18 @@ done:
     return result;
 }
 
-void MM_Proj_File_free(MM_File_Project *project)
+static void free_song(MM_File_Song *song)
 {
     size_t i, j, k;
-    if (!project) return;
-    free(project->name);
-    free(project->filepath);
-    for (i = 0; i < project->num_track_configs; i++) {
-        free(project->track_configs[i].name);
-        free(project->track_configs[i].wave_name);
+    free(song->id);
+    free(song->name);
+    for (i = 0; i < song->num_track_configs; i++) {
+        free(song->track_configs[i].name);
+        free(song->track_configs[i].wave_name);
     }
-    free(project->track_configs);
-    for (i = 0; i < project->num_wave_shapes; i++) {
-        free(project->wave_shapes[i].name);
-        MM_WaveExpr_free(project->wave_shapes[i].expression);
-    }
-    free(project->wave_shapes);
-    for (i = 0; i < project->num_sequences; i++) {
-        MM_File_Sequence *sequence = &project->sequences[i];
+    free(song->track_configs);
+    for (i = 0; i < song->num_sequences; i++) {
+        MM_File_Sequence *sequence = &song->sequences[i];
         free(sequence->name);
         free(sequence->length);
         for (j = 0; j < sequence->num_tracks; j++) {
@@ -637,7 +853,34 @@ void MM_Proj_File_free(MM_File_Project *project)
         }
         free(sequence->tracks);
     }
-    free(project->sequences);
+    free(song->sequences);
+}
+
+void MM_Proj_File_free(MM_File_Project *project)
+{
+    if (!project) return;
+    free(project->name);
+    free(project->filepath);
+    for (size_t i = 0; i < project->num_songs; i++) free_song(&project->songs[i]);
+    free(project->songs);
+    for (size_t i = 0; i < project->num_wave_shapes; i++) {
+        free(project->wave_shapes[i].name);
+        MM_WaveExpr_free(project->wave_shapes[i].expression);
+    }
+    free(project->wave_shapes);
+    for (size_t i = 0; i < project->num_samples; i++) {
+        free(project->samples[i].name);
+        free(project->samples[i].sample_path);
+        free(project->samples[i].resolved_sample_path);
+    }
+    free(project->samples);
+    for (size_t i = 0; i < project->num_samplers; i++) {
+        free(project->samplers[i].name);
+        for (size_t j = 0; j < project->samplers[i].n_pads; j++)
+            free(project->samplers[i].pads[j].sample_name);
+        free(project->samplers[i].pads);
+    }
+    free(project->samplers);
     memset(project, 0, sizeof(*project));
 }
 
@@ -717,7 +960,7 @@ int MM_Proj_File_write(const MM_File_Project *project, const char *filepath)
     yaml_emitter_t emitter;
     yaml_event_t event;
     char number[64];
-    size_t i, j, k;
+    size_t i, j, k, song_index;
     int ok = 1;
     if (!project || !filepath) return -1;
     stream = fopen(filepath, "wb");
@@ -731,59 +974,113 @@ int MM_Proj_File_write(const MM_File_Project *project, const char *filepath)
          && yaml_emitter_emit(&emitter, &event));
     EMIT(emit_mapping(&emitter, true));
     EMIT(emit_pair(&emitter, "name", project->name));
-    snprintf(number, sizeof(number), "%u", project->tempo); EMIT(emit_pair(&emitter, "tempo", number));
     snprintf(number, sizeof(number), "%u", project->sample_rate); EMIT(emit_pair(&emitter, "sample_rate", number));
     snprintf(number, sizeof(number), "%u", project->ppqn); EMIT(emit_pair(&emitter, "ppqn", number));
-    snprintf(number, sizeof(number), "%u", project->beat_per_bar); EMIT(emit_pair(&emitter, "beat_per_bar", number));
-    if (project->num_wave_shapes) {
-        EMIT(emit_scalar(&emitter, "wave_shapes", YAML_PLAIN_SCALAR_STYLE));
+    if (project->num_samples) {
+        EMIT(emit_scalar(&emitter, "samples", YAML_PLAIN_SCALAR_STYLE));
+        EMIT(emit_mapping(&emitter, true));
+        for (i = 0; i < project->num_samples; i++) {
+            const MM_File_Sample *sample = &project->samples[i];
+            EMIT(emit_scalar(&emitter, sample->name, YAML_DOUBLE_QUOTED_SCALAR_STYLE));
+            EMIT(emit_mapping(&emitter, true));
+            EMIT(emit_pair(&emitter, "sample", sample->sample_path));
+            const char *keys[] = {"semitones_shift", "trim_start_ms", "trim_end_ms", "fade_in_ms", "fade_out_ms"};
+            double values[] = {sample->semitones_shift, sample->trim_start_ms, sample->trim_end_ms,
+                               sample->fade_in_ms, sample->fade_out_ms};
+            for (size_t j = 0; j < 5; j++) {
+                snprintf(number, sizeof(number), "%.17g", values[j]);
+                EMIT(emit_pair(&emitter, keys[j], number));
+            }
+            EMIT(emit_pair(&emitter, "fade_curve", sample->fade_curve == MM_FADE_LOG ? "LOG"
+                : sample->fade_curve == MM_FADE_EXP ? "EXP" : "LINEAR"));
+            EMIT(emit_mapping(&emitter, false));
+        }
+        EMIT(emit_mapping(&emitter, false));
+    }
+    if (project->num_wave_shapes || project->num_samplers) {
+        EMIT(emit_scalar(&emitter, "generators", YAML_PLAIN_SCALAR_STYLE));
         EMIT(emit_mapping(&emitter, true));
         for (i = 0; i < project->num_wave_shapes; i++) {
             EMIT(emit_scalar(&emitter, project->wave_shapes[i].name, YAML_PLAIN_SCALAR_STYLE));
             EMIT(emit_wave_expr(&emitter, project->wave_shapes[i].expression));
         }
-        EMIT(emit_mapping(&emitter, false));
-    }
-    EMIT(emit_scalar(&emitter, "track-config", YAML_PLAIN_SCALAR_STYLE));
-    EMIT(emit_mapping(&emitter, true));
-    for (i = 0; i < project->num_track_configs; i++) {
-        const MM_File_TrackConfig *config = &project->track_configs[i];
-        EMIT(emit_scalar(&emitter, config->name, YAML_PLAIN_SCALAR_STYLE));
-        EMIT(emit_mapping(&emitter, true));
-        EMIT(emit_pair(&emitter, "wave", config->wave_name ? config->wave_name : mm_wave_to_str(config->wave)));
-        snprintf(number, sizeof(number), "%.17g", config->gain); EMIT(emit_pair(&emitter, "gain", number));
-        EMIT(emit_mapping(&emitter, false));
-    }
-    EMIT(emit_mapping(&emitter, false));
-    EMIT(emit_scalar(&emitter, "sequence", YAML_PLAIN_SCALAR_STYLE));
-    EMIT(emit_sequence(&emitter, true));
-    for (i = 0; i < project->num_sequences; i++) {
-        const MM_File_Sequence *sequence = &project->sequences[i];
-        EMIT(emit_mapping(&emitter, true));
-        EMIT(emit_pair(&emitter, "name", sequence->name));
-        EMIT(emit_pair(&emitter, "length", sequence->length));
-        snprintf(number, sizeof(number), "%u", sequence->n_repeats); EMIT(emit_pair(&emitter, "n_repeats", number));
-        EMIT(emit_scalar(&emitter, "tracks", YAML_PLAIN_SCALAR_STYLE));
-        EMIT(emit_mapping(&emitter, true));
-        for (j = 0; j < sequence->num_tracks; j++) {
-            const MM_File_Sequence_Track *track = &sequence->tracks[j];
-            EMIT(emit_scalar(&emitter, track->track_name, YAML_PLAIN_SCALAR_STYLE));
+        for (i = 0; i < project->num_samplers; i++) {
+            const MM_File_Sampler *sampler = &project->samplers[i];
+            EMIT(emit_scalar(&emitter, sampler->name, YAML_DOUBLE_QUOTED_SCALAR_STYLE));
+            EMIT(emit_mapping(&emitter, true));
+            EMIT(emit_pair(&emitter, "type", "SAMPLER"));
+            EMIT(emit_scalar(&emitter, "sample_map", YAML_PLAIN_SCALAR_STYLE));
             EMIT(emit_sequence(&emitter, true));
-            for (k = 0; k < track->num_assignments; k++) {
-                const MM_File_Sequence_Track_Midi_Assignment *assignment = &track->assignments[k];
+            for (size_t j = 0; j < sampler->n_pads; j++) {
+                const MM_File_SampleMap *pad = &sampler->pads[j];
+                static const char *notes[] = {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
+                char note[16], binding[] = {pad->keybind, 0};
+                snprintf(note, sizeof(note), "%s%d", notes[pad->note % 12], (int)pad->note / 12 - 1);
                 EMIT(emit_mapping(&emitter, true));
-                EMIT(emit_pair(&emitter, "midi", assignment->midi_path));
-                EMIT(emit_pair(&emitter, "start", assignment->start));
-                EMIT(emit_pair(&emitter, "loop", assignment->loop ? "true" : "false"));
-                if (assignment->has_length) EMIT(emit_pair(&emitter, "length", assignment->length));
+                EMIT(emit_pair(&emitter, "note", note));
+                EMIT(emit_pair(&emitter, "sample", pad->sample_name));
+                EMIT(emit_pair(&emitter, "mpc_mode_keybind", binding));
+                snprintf(number, sizeof(number), "%.17g", pad->gain);
+                EMIT(emit_pair(&emitter, "gain", number));
                 EMIT(emit_mapping(&emitter, false));
             }
             EMIT(emit_sequence(&emitter, false));
+            EMIT(emit_mapping(&emitter, false));
         }
         EMIT(emit_mapping(&emitter, false));
+    }
+    EMIT(emit_scalar(&emitter, "songs", YAML_PLAIN_SCALAR_STYLE));
+    EMIT(emit_mapping(&emitter, true));
+    for (song_index = 0; song_index < project->num_songs; song_index++) {
+        const MM_File_Song *song = &project->songs[song_index];
+        EMIT(emit_scalar(&emitter, song->id, YAML_DOUBLE_QUOTED_SCALAR_STYLE));
+        EMIT(emit_mapping(&emitter, true));
+        EMIT(emit_pair(&emitter, "name", song->name));
+        snprintf(number, sizeof(number), "%u", song->tempo); EMIT(emit_pair(&emitter, "tempo", number));
+        snprintf(number, sizeof(number), "%u", song->beat_per_bar); EMIT(emit_pair(&emitter, "beat_per_bar", number));
+        EMIT(emit_scalar(&emitter, "track_config", YAML_PLAIN_SCALAR_STYLE));
+        EMIT(emit_mapping(&emitter, true));
+        for (i = 0; i < song->num_track_configs; i++) {
+            const MM_File_TrackConfig *config = &song->track_configs[i];
+            EMIT(emit_scalar(&emitter, config->name, YAML_PLAIN_SCALAR_STYLE));
+            EMIT(emit_mapping(&emitter, true));
+            EMIT(emit_pair(&emitter, "generator", config->wave_name ? config->wave_name : mm_wave_to_str(config->wave)));
+            snprintf(number, sizeof(number), "%.17g", config->gain); EMIT(emit_pair(&emitter, "gain", number));
+            EMIT(emit_mapping(&emitter, false));
+        }
+        EMIT(emit_mapping(&emitter, false));
+        EMIT(emit_scalar(&emitter, "sequences", YAML_PLAIN_SCALAR_STYLE));
+        EMIT(emit_sequence(&emitter, true));
+        for (i = 0; i < song->num_sequences; i++) {
+            const MM_File_Sequence *sequence = &song->sequences[i];
+            EMIT(emit_mapping(&emitter, true));
+            EMIT(emit_pair(&emitter, "name", sequence->name));
+            EMIT(emit_pair(&emitter, "length", sequence->length));
+            snprintf(number, sizeof(number), "%u", sequence->n_repeats); EMIT(emit_pair(&emitter, "n_repeats", number));
+            EMIT(emit_scalar(&emitter, "tracks", YAML_PLAIN_SCALAR_STYLE));
+            EMIT(emit_mapping(&emitter, true));
+            for (j = 0; j < sequence->num_tracks; j++) {
+                const MM_File_Sequence_Track *track = &sequence->tracks[j];
+                EMIT(emit_scalar(&emitter, track->track_name, YAML_PLAIN_SCALAR_STYLE));
+                EMIT(emit_sequence(&emitter, true));
+                for (k = 0; k < track->num_assignments; k++) {
+                    const MM_File_Sequence_Track_Midi_Assignment *assignment = &track->assignments[k];
+                    EMIT(emit_mapping(&emitter, true));
+                    EMIT(emit_pair(&emitter, "midi", assignment->midi_path));
+                    EMIT(emit_pair(&emitter, "start", assignment->start));
+                    EMIT(emit_pair(&emitter, "loop", assignment->loop ? "true" : "false"));
+                    if (assignment->has_length) EMIT(emit_pair(&emitter, "length", assignment->length));
+                    EMIT(emit_mapping(&emitter, false));
+                }
+                EMIT(emit_sequence(&emitter, false));
+            }
+            EMIT(emit_mapping(&emitter, false));
+            EMIT(emit_mapping(&emitter, false));
+        }
+        EMIT(emit_sequence(&emitter, false));
         EMIT(emit_mapping(&emitter, false));
     }
-    EMIT(emit_sequence(&emitter, false));
+    EMIT(emit_mapping(&emitter, false));
     EMIT(emit_mapping(&emitter, false));
     EMIT(yaml_document_end_event_initialize(&event, 1) && yaml_emitter_emit(&emitter, &event));
     EMIT(yaml_stream_end_event_initialize(&event) && yaml_emitter_emit(&emitter, &event));

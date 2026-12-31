@@ -1,5 +1,6 @@
 #define _POSIX_C_SOURCE 200809L
 #include "project/minimidi-proj.h"
+#include "project/minimidi-sample.h"
 #include "common/globals.h"
 #include "common/minimidi-log.h"
 
@@ -93,7 +94,7 @@ static void midi_map_free_all(MM_Mid_Map_Entry **map)
 static size_t track_index(const MM_Project *project,
                           const MM_File_TrackConfig *config)
 {
-    return (size_t)(config - project->file->track_configs);
+    return (size_t)(config - project->song->file->track_configs);
 }
 
 static double wave_expr_sample(const MM_WaveExpr *expr, double phase)
@@ -152,18 +153,6 @@ static int compile_wave_tables(MM_Project *project)
         if (MM_Wavetable_compile(&project->wave_tables[i],
                                  project->file->wave_shapes[i].expression)) return -1;
     }
-    for (i = 0; i < project->n_tracks; i++) {
-        size_t j;
-        const char *name = project->file->track_configs[i].wave_name;
-        if (!name) continue;
-        for (j = 0; j < project->n_wave_tables; j++) {
-            if (strcmp(name, project->wave_tables[j].name) == 0) {
-                project->tracks_arr[i].wavetable = &project->wave_tables[j];
-                break;
-            }
-        }
-        if (!project->tracks_arr[i].wavetable) return -1;
-    }
     return 0;
 }
 
@@ -195,7 +184,7 @@ static int compare_clips(const void *left, const void *right)
 
 static int compile_sequence(MM_Project *project, size_t sequence_index)
 {
-    MM_File_Sequence *source = &project->file->sequences[sequence_index];
+    MM_File_Sequence *source = &project->song->file->sequences[sequence_index];
     MM_Sequence *target = &project->sequence_arr[sequence_index];
     size_t i, j;
 
@@ -262,31 +251,100 @@ static int compile_sequence(MM_Project *project, size_t sequence_index)
     return 0;
 }
 
+int MM_Project_select_song(MM_Project *project, size_t index)
+{
+    if (!project || index >= project->n_songs) return -1;
+    project->active_song = index;
+    project->song = &project->songs[index];
+    project->tracks_arr = project->song->tracks_arr;
+    project->n_tracks = project->song->n_tracks;
+    project->sequence_arr = project->song->sequence_arr;
+    project->n_sequences = project->song->n_sequences;
+    return 0;
+}
+
+static int compile_samples(MM_Project *project)
+{
+    project->n_samples = project->file->num_samples;
+    project->samples = calloc(project->n_samples, sizeof(*project->samples));
+    if (project->n_samples && !project->samples) return -1;
+    for (size_t i = 0; i < project->n_samples; i++)
+        if (MM_Sample_load(&project->samples[i], &project->file->samples[i], project->file->sample_rate)) return -1;
+    return 0;
+}
+
+static int compile_sampler(MM_Project *project, MM_Track *track, const MM_File_Sampler *file)
+{
+    track->n_pads = file->n_pads;
+    track->pads = calloc(track->n_pads, sizeof(*track->pads));
+    if (!track->pads) return -1;
+    for (size_t i = 0; i < track->n_pads; i++) {
+        MM_SamplerPad *pad = &track->pads[i];
+        pad->file = &file->pads[i];
+        pad->gain = pad->file->gain;
+        for (size_t j = 0; j < project->n_samples; j++)
+            if (strcmp(pad->file->sample_name, project->samples[j].file->name) == 0)
+                pad->sample = &project->samples[j];
+        if (!pad->sample) return -1;
+    }
+    return 0;
+}
+
+static int compile_song(MM_Project *project)
+{
+    MM_Song *song = project->song;
+    song->tempo = song->file->tempo;
+    song->n_tracks = song->file->num_track_configs;
+    song->n_sequences = song->file->num_sequences;
+    song->tracks_arr = calloc(song->n_tracks, sizeof(*song->tracks_arr));
+    song->sequence_arr = calloc(song->n_sequences, sizeof(*song->sequence_arr));
+    MM_Project_select_song(project, project->active_song);
+    if (!song->tracks_arr || !song->sequence_arr) return -1;
+    for (size_t i = 0; i < project->n_tracks; i++) {
+        project->tracks_arr[i].config_file = &song->file->track_configs[i];
+        project->tracks_arr[i].name = song->file->track_configs[i].name;
+        project->tracks_arr[i].wave = song->file->track_configs[i].wave;
+        project->tracks_arr[i].gain = song->file->track_configs[i].gain;
+    }
+    for (size_t i = 0; i < project->n_tracks; i++) {
+        size_t j;
+        const char *name = project->song->file->track_configs[i].wave_name;
+        if (!name) continue;
+        for (j = 0; j < project->n_wave_tables; j++) {
+            if (strcmp(name, project->wave_tables[j].name) == 0) {
+                project->tracks_arr[i].wavetable = &project->wave_tables[j];
+                break;
+            }
+        }
+        for (j = 0; j < project->file->num_samplers; j++) {
+            const MM_File_Sampler *sampler = &project->file->samplers[j];
+            if (strcmp(name, sampler->name) == 0
+                && compile_sampler(project, &project->tracks_arr[i], sampler)) return -1;
+        }
+        if (!project->tracks_arr[i].wavetable && !project->tracks_arr[i].n_pads) return -1;
+    }
+    for (size_t i = 0; i < project->n_sequences; i++)
+        if (compile_sequence(project, i) != 0) return -1;
+    return 0;
+}
+
 int MM_Project_init(MM_Project *project, const char *filepath)
 {
-    size_t i;
     if (!project || !filepath) return -1;
     memset(project, 0, sizeof(*project));
     project->file = calloc(1, sizeof(*project->file));
     if (!project->file || MM_Proj_File_read(filepath, project->file) != 0) goto error;
-    if (project->file->num_track_configs > MM_MAX_TRACKS) goto error;
-
     project->ppqn = project->file->ppqn;
-    project->n_tracks = project->file->num_track_configs;
-    project->n_sequences = project->file->num_sequences;
-    project->tracks_arr = calloc(project->n_tracks, sizeof(*project->tracks_arr));
-    project->sequence_arr = calloc(project->n_sequences, sizeof(*project->sequence_arr));
-    if (!project->tracks_arr || !project->sequence_arr) goto error;
-
-    for (i = 0; i < project->n_tracks; i++) {
-        project->tracks_arr[i].config_file = &project->file->track_configs[i];
-        project->tracks_arr[i].name = project->file->track_configs[i].name;
-        project->tracks_arr[i].wave = project->file->track_configs[i].wave;
-        project->tracks_arr[i].gain = project->file->track_configs[i].gain;
+    if (compile_wave_tables(project) != 0 || compile_samples(project) != 0) goto error;
+    project->n_songs = project->file->num_songs;
+    project->songs = calloc(project->n_songs, sizeof(*project->songs));
+    if (!project->songs) goto error;
+    for (size_t i = 0; i < project->n_songs; i++) {
+        project->songs[i].file = &project->file->songs[i];
+        MM_Project_select_song(project, i);
+        if (compile_song(project) != 0) goto error;
     }
-    if (compile_wave_tables(project) != 0) goto error;
-    for (i = 0; i < project->n_sequences; i++)
-        if (compile_sequence(project, i) != 0) goto error;
+    MM_Project_select_song(project, 0);
     return 0;
 
 error:
@@ -294,14 +352,11 @@ error:
     return -1;
 }
 
-void MM_Project_free(MM_Project *project)
+static void free_song(MM_Song *song)
 {
-    size_t i, j;
-    if (!project) return;
-    for (i = 0; i < project->n_sequences; i++) {
-        if (!project->sequence_arr) break;
-        for (j = 0; project->sequence_arr[i].tracks && j < project->n_tracks; j++) {
-            MM_SequenceTrack *track = &project->sequence_arr[i].tracks[j];
+    for (size_t i = 0; song->sequence_arr && i < song->n_sequences; i++) {
+        for (size_t j = 0; song->sequence_arr[i].tracks && j < song->n_tracks; j++) {
+            MM_SequenceTrack *track = &song->sequence_arr[i].tracks[j];
             for (size_t k = 0; track->clips && k < track->n_clips; k++) {
                 MM_Clip *clip = &track->clips[k];
                 if (!clip->owns_midi) continue;
@@ -311,11 +366,22 @@ void MM_Project_free(MM_Project *project)
             }
             free(track->clips);
         }
-        free(project->sequence_arr[i].tracks);
+        free(song->sequence_arr[i].tracks);
     }
-    free(project->sequence_arr);
-    free(project->tracks_arr);
+    free(song->sequence_arr);
+    for (size_t i = 0; song->tracks_arr && i < song->n_tracks; i++) free(song->tracks_arr[i].pads);
+    free(song->tracks_arr);
+}
+
+void MM_Project_free(MM_Project *project)
+{
+    if (!project) return;
+    for (size_t i = 0; project->songs && i < project->n_songs; i++)
+        free_song(&project->songs[i]);
+    free(project->songs);
     free(project->wave_tables);
+    for (size_t i = 0; project->samples && i < project->n_samples; i++) free(project->samples[i].frames);
+    free(project->samples);
     midi_map_free_all(&project->midi_map);
     if (project->file) {
         MM_Proj_File_free(project->file);
